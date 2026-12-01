@@ -5397,6 +5397,8 @@ class MainViewModel {
 
     func signOut() {
         ActivityLog.record("signed_out")
+        let (leavingUid, leavingToken) = (session.userId, session.idToken)
+        Task { await ActivityLog.signingOut(uid: leavingUid, token: leavingToken) }
         ActivityLog.setUser("")
         PresenceTracker.shared.stop()
         // Stop eye-mode overlay so its NSPanel and timers don't outlive the session.

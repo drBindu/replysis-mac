@@ -28,6 +28,13 @@ nonisolated enum ActivityLog {
     static let app = "mac"
     /// After a 404 the endpoint is not there yet: sending pauses this long, then tries again.
     static let missingPauseSeconds: TimeInterval = 15 * 60
+    /// A refused sign-in (401 again after one refresh, or a refresh that failed) pauses sending this long. Before, every 10 s tick
+    /// asked the token service and posted again, for good (Windows MAC_CATCHUP 2026-11-16).
+    static let refusedPauseSeconds: TimeInterval = 10 * 60
+    /// At sign out, how long the last send of that account may take before its leftovers are dropped.
+    static let signOutWaitSeconds: TimeInterval = 5
+    /// Events a flapping connection could repeat without end: each is recorded at most once a minute (Windows 2026-11-16).
+    static let onceAMinute: Set<String> = ["speech_dropped", "speech_reconnected"]
     /// The internal order number each queued event carries on disk. Never sent.
     static let seqKey = "_n"
 
@@ -110,6 +117,23 @@ nonisolated enum ActivityLog {
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.httpBody = body
         return request
+    }
+
+    /// The queue without the events of another account. Events of a person who signed out must never go out under the next
+    /// person's sign in (Windows MAC_CATCHUP 2026-11-16). Events recorded while nobody was signed in ("" uid) stay.
+    static func keepingOnly(_ queue: [[String: Any]], uid: String) -> [[String: Any]] {
+        queue.filter { e in let u = (e["uid"] as? String) ?? ""; return u.isEmpty || u == uid }
+    }
+
+    /// The events of one account, in order (what sign out still tries to send with that account's token).
+    static func ofAccount(_ queue: [[String: Any]], uid: String) -> [[String: Any]] {
+        uid.isEmpty ? [] : queue.filter { ($0["uid"] as? String) == uid }
+    }
+
+    /// Whether an event may be recorded now, given when each event name was last recorded (milliseconds).
+    static func mayRecord(_ name: String, at t: Int64, last: [String: Int64]) -> Bool {
+        guard onceAMinute.contains(name), let before = last[name] else { return true }
+        return t - before >= 60_000
     }
 
     enum Outcome: Equatable { case sent, refreshAndRetry, endpointMissing, keep }

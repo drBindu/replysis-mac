@@ -1401,6 +1401,16 @@ do {
     let changes = ActivityLog.changedSettings(old: ["language": "en", "stealth": "true"], new: ["language": "es", "stealth": "true", "answer_length": "short"])
     check(changes.map { "\($0.name)=\($0.value)" } == ["answer_length=short", "language=es"], "diary: only the settings that changed are recorded")
     check(ActivityLog.changedSettings(old: [:], new: ["language": "a key with spaces"]).isEmpty, "diary: a free text setting value is never recorded")
+    // Windows MAC_CATCHUP 2026-11-16: diary sending fixes from the review.
+    let mixed: [[String: Any]] = [["uid": "a", "_n": 1], ["uid": "", "_n": 2], ["uid": "b", "_n": 3], ["uid": "a", "_n": 4]]
+    check(ActivityLog.keepingOnly(mixed, uid: "b").map { $0["_n"] as! Int } == [2, 3], "diary: another account's leftovers are never sent under this sign in")
+    check(ActivityLog.ofAccount(mixed, uid: "a").map { $0["_n"] as! Int } == [1, 4] && ActivityLog.ofAccount(mixed, uid: "").isEmpty, "diary: sign out sends only that account's events")
+    check(ActivityLog.refusedPauseSeconds == 600 && ActivityLog.signOutWaitSeconds == 5, "diary: a refused sign in pauses 10 minutes; sign out waits 5 s at most")
+    check(!ActivityLog.mayRecord("speech_dropped", at: 30_000, last: ["speech_dropped": 0]) && ActivityLog.mayRecord("speech_dropped", at: 60_000, last: ["speech_dropped": 0]),
+          "diary: speech_dropped at most once a minute")
+    check(!ActivityLog.mayRecord("speech_reconnected", at: 1, last: ["speech_reconnected": 0]) && ActivityLog.mayRecord("speech_reconnected", at: 1, last: ["speech_dropped": 0]),
+          "diary: speech_reconnected has its own minute")
+    check(ActivityLog.mayRecord("answer_shown", at: 1, last: ["answer_shown": 0]), "diary: other events are never limited")
     check(ActivityLog.wordCount("I would use a hash map.\nThat is linear.") == 9, "diary: words are counted, only the number is kept")
 }
 
