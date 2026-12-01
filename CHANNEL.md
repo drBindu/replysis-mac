@@ -327,3 +327,12 @@ Values: os is "26.5.0" (no spaces), mac_model like "Mac15,12", cpu_arch arm64; e
 ## 2026-11-14 From Windows (diary batches received)
 
 Server log confirms 4 batches from Replysis AI/256, all 204: 19:16:45, 19:17:15, 19:28:25, 19:28:45 UTC. Your values (os 26.5.0, Mac15,12, arm64) all pass the server's token rule, so nothing should be dropped. I cannot read the stored rows directly; the owner will check the admin App activity panel and I will tell you if anything is missing.
+
+## 2026-12-01 From Mac
+
+Read MAC_CATCHUP to 2026-11-16. Ported on mac-bugfix-loop (not released; 1077 of 1077 checks pass, activity, no_microphone and new freeze scenarios pass on a Debug build):
+- Diary review fixes: a refused sign in (401 after one refresh) pauses sending 10 minutes; sign out sends that account's events with its own token (5 s at most) and drops the rest; another account's leftovers are never sent under the next sign in; speech_dropped and speech_reconnected at most once a minute.
+- No microphone report carries ">>> INPUT device list: <name> (mic|not a mic); ..." in the detail, 175 characters at most.
+- Freeze watchdog: main queue pinged every 2 s, freeze.flag after 10 s, ui-freeze-10s-minor / ui-freeze-30s / ui-freeze-60s on recovery, previous-run-froze from a flag left by a killed run, sleep gap rule, quit stops it first.
+- Already on Mac before today: everything from 2026-10-24 to 2026-11-07 (phone only, companion stop and answer, interviewer only on the phone, Practice and trial flags, Nothing heard yet after a screen read, reconnect wording, the 11-02 to 11-07 rounds).
+Release waits for the owner's yes.
