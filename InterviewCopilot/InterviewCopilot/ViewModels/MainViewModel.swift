@@ -5841,7 +5841,12 @@ class MainViewModel {
             ? "Plug in earphones with a mic and Replysis starts listening by itself."
             : "Replysis is listening to the computer's sound only. Plug in earphones with a mic if you want to practise out loud."
         noMicrophoneAlertTitle = title
-        showAlert(title: title, body: body, reportAs: "no-microphone-minor")
+        showAlert(title: title, body: body)
+        // The inputs this Mac had, and why each was not used, go in the report (Windows MAC_CATCHUP 2026-11-16).
+        let inputs = MicChoice.inputListLine(MicChoice.inputDeviceNames())
+        dlog(inputs, tag: "AUDIO")
+        ClientErrorReporter.noteEngineLine(inputs)   // into the report's detail, as Windows (the message is cut at 200 characters)
+        reportProblem("no-microphone-minor", "\(title). \(body)")
     }
 
     func handleMicrophoneConnected() {

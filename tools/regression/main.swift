@@ -1401,6 +1401,10 @@ do {
     let changes = ActivityLog.changedSettings(old: ["language": "en", "stealth": "true"], new: ["language": "es", "stealth": "true", "answer_length": "short"])
     check(changes.map { "\($0.name)=\($0.value)" } == ["answer_length=short", "language=es"], "diary: only the settings that changed are recorded")
     check(ActivityLog.changedSettings(old: [:], new: ["language": "a key with spaces"]).isEmpty, "diary: a free text setting value is never recorded")
+    // Windows MAC_CATCHUP 2026-11-16: the no microphone report lists the inputs and why each was skipped.
+    check(MicChoice.inputListLine([]) == ">>> INPUT device list: none", "no mic report: a Mac with no input says none")
+    check(MicChoice.inputListLine(["BlackHole 2ch", "USB Mic"]) == ">>> INPUT device list: BlackHole 2ch (not a mic); USB Mic (mic)", "no mic report: each input with why")
+    check(MicChoice.inputListLine(Array(repeating: "Some Very Long Interface Name", count: 20)).count <= 23 + 175, "no mic report: the list is cut to 175 characters")
     // Windows MAC_CATCHUP 2026-11-16: diary sending fixes from the review.
     let mixed: [[String: Any]] = [["uid": "a", "_n": 1], ["uid": "", "_n": 2], ["uid": "b", "_n": 3], ["uid": "a", "_n": 4]]
     check(ActivityLog.keepingOnly(mixed, uid: "b").map { $0["_n"] as! Int } == [2, 3], "diary: another account's leftovers are never sent under this sign in")

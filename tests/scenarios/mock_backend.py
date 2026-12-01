@@ -279,6 +279,8 @@ class H(BaseHTTPRequestHandler):
             except Exception: report = {}
             print(f"CLIENT-ERROR type={report.get('type')} source={report.get('source')} platform={self.headers.get('X-App-Platform')} "
                   f"message={str(report.get('message'))[:160]!r} keys={sorted(report.keys())}", flush=True)
+            if "INPUT device list:" in str(report.get('detail')):
+                print("CLIENT-ERROR-INPUTS " + str(report.get('detail')).split("INPUT device list:", 1)[1].split(" | ")[0][:200], flush=True)
             self.send_response(204)
             self.end_headers()
             return
