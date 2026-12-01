@@ -394,6 +394,8 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         dlog("Terminating now", tag: "LIFECYCLE")
+        // First: a slow quit (the last batches, the engine's goodbye) is never taken for a freeze (Windows round 55).
+        FreezeWatchdog.shared.stop()
         MainActor.assumeIsolated {
             // The sitting ends here, so the banked listening remainder is billed here —
             // this is the only place it ever is. Blocking, because a Task started during

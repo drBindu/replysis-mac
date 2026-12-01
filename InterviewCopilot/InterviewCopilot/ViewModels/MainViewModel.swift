@@ -392,6 +392,7 @@ class MainViewModel {
         didAppear = true
         ActivityLog.start()
         ActivityLog.record("app_opened", ActivityLog.machineProps())
+        FreezeWatchdog.shared.start(dataFolder: engine.appDataFolder)   // tells admin when the window stops answering (Windows round 40)
         // Apply the persisted Stealth Mode setting to the window immediately — default is
         // ON, so a fresh install is invisible to screen sharing/recording from the first
         // frame, not just after the user finds a toggle somewhere.
@@ -1652,6 +1653,10 @@ class MainViewModel {
         case "source-interviewer": noteTurnSource("interviewer")   // what the engine's ">>> SOURCE" lines do, for tests
         case "source-candidate": noteTurnSource("candidate")
         case "signout": signOut()
+        #if DEBUG
+        case let c where c.hasPrefix("freezemain "):   // tests only: hold the main thread, as a real freeze would
+            Thread.sleep(forTimeInterval: Double(c.dropFirst("freezemain ".count)) ?? 0)
+        #endif
         case "login":    NotificationCenter.default.post(name: .showLogin, object: nil)
         case "snap-sessions":     snapshot(AnyView(SessionsView(preview: Self.demoSessions)), name: "sessions")
         case "snap-sessions-short": snapshot(AnyView(SessionsView(preview: Array(Self.demoSessions.reversed()))), name: "sessions-short")

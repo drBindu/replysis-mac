@@ -1401,6 +1401,14 @@ do {
     let changes = ActivityLog.changedSettings(old: ["language": "en", "stealth": "true"], new: ["language": "es", "stealth": "true", "answer_length": "short"])
     check(changes.map { "\($0.name)=\($0.value)" } == ["answer_length=short", "language=es"], "diary: only the settings that changed are recorded")
     check(ActivityLog.changedSettings(old: [:], new: ["language": "a key with spaces"]).isEmpty, "diary: a free text setting value is never recorded")
+    // Windows MAC_CATCHUP 2026-11-07 rounds 40, 41 and 55: the freeze watchdog.
+    check(FreezeRules.reportKind(frozenFor: 9.9) == nil && FreezeRules.reportKind(frozenFor: 12) == "ui-freeze-10s-minor"
+          && FreezeRules.reportKind(frozenFor: 45) == "ui-freeze-30s" && FreezeRules.reportKind(frozenFor: 61) == "ui-freeze-60s",
+          "freeze: 10 s is minor, 30 s and 60 s are real")
+    let tick0 = Date(timeIntervalSince1970: 0)
+    check(!FreezeRules.sleptBetweenTicks(previous: tick0, now: tick0.addingTimeInterval(2.5)) && FreezeRules.sleptBetweenTicks(previous: tick0, now: tick0.addingTimeInterval(600)),
+          "freeze: a long gap between the watchdog's own ticks is sleep, not a freeze")
+    check(FreezeRules.pingEvery == 2 && FreezeRules.frozenAfter == 10 && FreezeRules.flagName == "freeze.flag", "freeze: pinged every 2 s, frozen after 10 s, freeze.flag")
     // Windows MAC_CATCHUP 2026-11-16: the no microphone report lists the inputs and why each was skipped.
     check(MicChoice.inputListLine([]) == ">>> INPUT device list: none", "no mic report: a Mac with no input says none")
     check(MicChoice.inputListLine(["BlackHole 2ch", "USB Mic"]) == ">>> INPUT device list: BlackHole 2ch (not a mic); USB Mic (mic)", "no mic report: each input with why")
