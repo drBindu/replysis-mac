@@ -869,8 +869,10 @@ do {
     check(retina?.width == 1760 && retina?.height == 1100, "screen size: a Retina screen is read and sent at a 1100 short edge")
     let wide = ScreenOcr.uploadSize(width: 5120, height: 1440, wholeScreen: true)
     check(wide?.width == 2560 && wide?.height == 720, "screen size: a very wide screen is capped at a 2560 long edge")
-    let win = ScreenOcr.uploadSize(width: 3000, height: 2000, wholeScreen: false)
-    check(win?.width == 1536 && win?.height == 1024, "screen size: a window is capped at a 1536 long edge")
+    let win = ScreenOcr.uploadSize(width: 1800, height: 850, wholeScreen: false)
+    check(win?.width == 1536 && win?.height == 725, "screen size: a window smaller than a screen is capped at a 1536 long edge")
+    let huge = ScreenOcr.uploadSize(width: 3000, height: 2000, wholeScreen: false)
+    check(huge?.width == 1650 && huge?.height == 1100, "screen size: a window as big as a screen gets the whole-screen caps (from its size, Windows fix 7)")
     let small = ScreenOcr.uploadSize(width: 900, height: 600, wholeScreen: false)
     check(small?.width == 900 && small?.height == 600, "screen size: a small window is never made larger")
     check(ScreenOcr.uploadSize(width: 0, height: 600, wholeScreen: true) == nil, "screen size: an empty capture has no size")
@@ -1629,6 +1631,59 @@ for prompt in ["Let me see how you would design a cache.", "Let me see you rever
                "Let me look at your code and walk me through it."] {
     check(InstantReplies.holdResponse(prompt) == nil, "a prompt to the candidate still goes to the model: \(prompt)")
 }
+
+/// The view model's source, given by run-regressions.sh (the view model is not in this build), for the checks that read it.
+let screenVmSource = (try? String(contentsOfFile: CommandLine.arguments.count > 1 ? CommandLine.arguments[1] : "", encoding: .utf8)) ?? ""
+
+// Screen read: the eight fixes Windows found on eleven interview screens (MAC_CATCHUP 2026-12-01), as they apply here.
+do {
+    // 2. The long dash rule: a closing curly quote is left alone, a long or short dash in prose becomes plain punctuation.
+    check(AnswerLayout.postProcess("The error says \u{201C}undefined\u{201D} here, so the list never arrived.").contains("\u{201C}undefined\u{201D} here"),
+          "screen read: a closing curly quote is left alone (never turned into a comma)")
+    check(AnswerLayout.postProcess("I would use a hash map \u{2014} it gives constant time lookups.") == "I would use a hash map, it gives constant time lookups.",
+          "screen read: a long dash in prose becomes plain punctuation")
+    check(!AnswerLayout.postProcess("Sort first \u{2013} then merge.").contains("\u{2013}"), "screen read: and so does a short dash used as one")
+    // 1. A fenced block under SOLUTION was put away twice and restored oldest first, so the code came back as a placeholder.
+    let solved = AnswerLayout.postProcess("APPROACH\nTwo pointers.\nSOLUTION\n```python\nx = 1\n```\nCOMPLEXITY\nTime O(1)")
+    check(solved.contains("```python\nx = 1\n```") && !solved.contains("\u{E000}"), "screen read: a fenced block under SOLUTION comes back whole")
+    check(AnswerLayout.split(solved).code == "x = 1", "screen read: and reaches the code panel")
+    // 3. TRADE-OFF is a title (the hyphen).
+    let design = AnswerLayout.postProcess("DESIGN\nA cache in front of the database.\nTRADE-OFF\nConsistency against speed.")
+    check(design.contains("database.\n\nTRADE-OFF\nConsistency"), "screen read: TRADE-OFF gets the same gap above it as every other title")
+    // 5. What a follow-up is given keeps code exactly, and now keeps the SCREEN NOTES the shown answer leaves out.
+    let rawCode = "APPROACH\n**Two pointers.**\nSOLUTION\n```cpp\nListNode* reverse(ListNode* head) {\n    return head;\n}\n```\n```python\ndef f(*args, **kwargs):\n    return my_var_name\n```\nSCREEN NOTES\nTop bar: Problems, Contest, Discuss. Language picker set to Python3."
+    let shown = AnswerLayout.composeScreenAnswer(rawCode)
+    let kept = AnswerLayout.screenAnswerForHistory(shown: shown, raw: rawCode)
+    check(kept.contains("ListNode* reverse(ListNode* head)"), "screen read: code kept for follow-ups keeps its pointer stars")
+    check(kept.contains("def f(*args, **kwargs):") && kept.contains("my_var_name"), "screen read: and its keyword stars and underscores")
+    check(kept.contains("\nTwo pointers.\n") && !kept.contains("**Two"), "screen read: while bold markers in the prose are still removed")
+    check(!shown.contains("Top bar:") && kept.hasSuffix("SCREEN NOTES\nTop bar: Problems, Contest, Discuss. Language picker set to Python3."),
+          "screen read: the SCREEN NOTES are not shown but are kept whole for follow-ups")
+    check(AnswerLayout.screenAnswerForHistory(shown: "Answer only.", raw: "SAY THIS\nAnswer only.") == "Answer only.", "screen read: an answer with no notes is kept as shown")
+    check(AnswerLayout.screenNotes("```\nSCREEN NOTES = 1\n```\nSAY THIS\nHi") == "", "screen read: a line of code is never taken for the notes")
+    // 4. Titles left in the answer box read in normal case; code and sentences in capitals are untouched.
+    check(AnswerLayout.calmHeadings("ANSWER\nC. FETCH\n\nWHY\nFetch is a browser API.\n\nTRADE-OFF\nSpeed.\n\nWHAT THIS IS\nA form.\n\nDO THIS\nSubmit.")
+          == "Answer\nC. FETCH\n\nWhy\nFetch is a browser API.\n\nTrade-off\nSpeed.\n\nWhat this is\nA form.\n\nDo this\nSubmit.",
+          "screen read: the titles left on screen read in normal case")
+    check(AnswerLayout.calmHeadings("SELECT name FROM users\nWHERE id = 1") == "SELECT name FROM users\nWHERE id = 1", "screen read: a line of code in capitals is not a title")
+    check(AnswerLayout.calmHeadings("The answer is C. FETCH is not a method.") == "The answer is C. FETCH is not a method.", "screen read: capitals inside a sentence are left alone")
+    check(AnswerLayout.split("ANSWER\nB. 42\n\nWHY\nIt is the sum.").prose == "Answer\nB. 42\n\nWhy\nIt is the sum.", "screen read: the answer box shows them calm")
+    // 7. Size from the pixels: a maximised window on a 1080p display is sent at full size, like the whole screen.
+    let maxed = ScreenOcr.uploadSize(width: 1920, height: 1050, wholeScreen: false)
+    check(maxed?.width == 1920 && maxed?.height == 1050, "screen size: a maximised window on a 1080p display is not cut to 1536")
+    let big = ScreenOcr.uploadSize(width: 2560, height: 1400, wholeScreen: false)
+    check(big?.height == 1100, "screen size: a maximised window on a large display gets the whole-screen caps")
+    check(ScreenOcr.uploadSize(width: 1280, height: 800, wholeScreen: false)?.width == 1280, "screen size: a smaller window keeps the window cap")
+    // 8. An answer that stops part way keeps what arrived (checked in the view model's source).
+    if screenVmSource.isEmpty { print("skip  the view model source was not given; its screen checks are not run") }
+    else {
+        check(screenVmSource.contains("let partial = accumulated.isEmpty ? \"\" : AnswerLayout.composeScreenAnswer(accumulated)"),
+              "screen read: an answer that stops part way keeps what arrived")
+        check(screenVmSource.contains("answer: AnswerLayout.screenAnswerForHistory(shown: answer, raw: raw)"),
+              "screen read: a finished screen answer is kept for follow-ups with its notes")
+    }
+}
+
 print("RESULT: \(passed) passed, \(failed) failed")
 exit(failed == 0 ? 0 : 1)
 

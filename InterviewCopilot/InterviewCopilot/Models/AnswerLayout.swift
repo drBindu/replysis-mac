@@ -68,7 +68,60 @@ enum AnswerLayout {
         // Only when the bar is actually showing it: otherwise removing it would lose it altogether.
         if complexityShown { cleaned = replace(complexityLine, in: cleaned, with: "") }
         cleaned = cleaned.replacingOccurrences(of: #"(\r?\n){3,}"#, with: "\n\n", options: .regularExpression)
-        return cleaned.trimmingCharacters(in: .whitespacesAndNewlines)
+        return calmHeadings(cleaned.trimmingCharacters(in: .whitespacesAndNewlines))
+    }
+
+    /// The titles a screen answer keeps on screen once the layout has taken the others away.
+    private static let calmTitles: [String: String] = [
+        "ANSWER": "Answer", "WHY": "Why", "SCOPE": "Scope", "DESIGN": "Design",
+        "TRADE-OFF": "Trade-off", "TRADE OFF": "Trade-off", "TRADE-OFFS": "Trade-offs",
+        "STRUCTURE": "Structure", "WHAT THIS IS": "What this is", "DO THIS": "Do this",
+    ]
+    private static let calmTitleLine = try! NSRegularExpression(
+        pattern: #"^([ \t]*)([A-Z][A-Z -]*[A-Z])([ \t]*:?[ \t]*)(\r?)$"#, options: [.anchorsMatchLines])
+
+    /// Section titles left in the answer box read in normal case (owner: no capital labels, 2026-12-01; Windows screen read
+    /// fix 4). Only a whole line that is exactly one of the known titles changes, so a line of SQL, a shouted word in a
+    /// sentence, or an answer such as "C. FETCH" is never touched. Display only: history and parsing keep the capitals.
+    static func calmHeadings(_ text: String) -> String {
+        guard !text.isEmpty else { return text }
+        let ns = text as NSString
+        var out = ""
+        var last = 0
+        for m in calmTitleLine.matches(in: text, range: NSRange(location: 0, length: ns.length)) {
+            guard let calm = calmTitles[ns.substring(with: m.range(at: 2))] else { continue }
+            out += ns.substring(with: NSRange(location: last, length: m.range.location - last))
+            out += ns.substring(with: m.range(at: 1)) + calm + ns.substring(with: m.range(at: 4))
+            last = m.range.location + m.range.length
+        }
+        out += ns.substring(from: last)
+        return out
+    }
+
+    /// The SCREEN NOTES the model wrote under a screen answer (the line written for follow-up questions), or "" when there
+    /// are none. postProcess takes them off what is shown, so without this they never reached a follow-up at all.
+    static func screenNotes(_ raw: String) -> String {
+        var inFence = false
+        var notes: [String] = []
+        var collecting = false
+        for l in raw.replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: "\n") {
+            let t = l.trimmingCharacters(in: .whitespaces)
+            if t.hasPrefix("```") { inFence.toggle() }
+            if collecting { notes.append(l); continue }
+            if !inFence, PromptBuilder.stripMarkdownPreservingCode(t).uppercased().hasPrefix("SCREEN NOTES") {
+                collecting = true
+                let rest = PromptBuilder.stripMarkdownPreservingCode(t).dropFirst("SCREEN NOTES".count)
+                    .trimmingCharacters(in: CharacterSet(charactersIn: ": \t"))
+                if !rest.isEmpty { notes.append(rest) }
+            }
+        }
+        return notes.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// What a finished screen answer is kept as for follow-up questions: the answer as shown, then its SCREEN NOTES whole.
+    static func screenAnswerForHistory(shown: String, raw: String) -> String {
+        let notes = screenNotes(raw)
+        return notes.isEmpty ? shown : shown + "\n\nSCREEN NOTES\n" + notes
     }
 
     // MARK: - Splitting an answer
@@ -143,8 +196,11 @@ enum AnswerLayout {
         var masked = stash(fencedBlock, text)
         masked = stash(bareCodeSection, masked)
         var transformed = transform(masked)
-        for (i, original) in stashed.enumerated() {
-            transformed = transformed.replacingOccurrences(of: "\u{E000}\(i)\u{E001}", with: original)
+        // Newest first. A fence under SOLUTION is put away twice: once on its own, then again inside the section that holds
+        // it, so the section's stored text still carries the fence's placeholder. Put back oldest first, the fence's turn came
+        // before the section had returned it, and the code showed as a private placeholder (Windows screen read fix 1, 2026-12-01).
+        for i in stride(from: stashed.count - 1, through: 0, by: -1) {
+            transformed = transformed.replacingOccurrences(of: "\u{E000}\(i)\u{E001}", with: stashed[i])
         }
         return transformed
     }
@@ -168,7 +224,7 @@ enum AnswerLayout {
             if c.isLetter {
                 if c.isLowercase { return false }
                 hasLetter = true
-            } else if c != " " {
+            } else if c != " " && c != "-" {   // TRADE-OFF is a title too (Windows screen read fix 3)
                 return false
             }
         }

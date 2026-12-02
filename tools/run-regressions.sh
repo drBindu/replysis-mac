@@ -7,7 +7,7 @@ trap 'rm -rf "$BUILD"' EXIT
 xcrun swiftc -module-cache-path "$BUILD/cache" \
   "$SRC/AccountScope.swift" "$SRC/ActivityLog.swift" "$SRC/AnswerClosers.swift" "$SRC/AnswerLayout.swift" "$SRC/AppIdentity.swift" "$SRC/AppNotifications.swift" "$SRC/AudioInputRoute.swift" "$SRC/AutoTurnDetector.swift" "$SRC/CaptureTarget.swift" "$SRC/ClientErrorReporter.swift" "$SRC/Clipboard.swift" "$SRC/ClosingMarker.swift" "$SRC/DeveloperOverrides.swift" "$SRC/FreezeRules.swift" "$SRC/EngineRestartPolicy.swift" "$SRC/GlobalHotkey.swift" "$SRC/Gzip.swift" "$SRC/InstantReplies.swift" "$SRC/LanguageRules.swift" "$SRC/ListeningMode.swift" "$SRC/ListeningProblems.swift" "$SRC/MinutesBalance.swift" "$SRC/OAuthLoopback.swift" "$SRC/OcrLayout.swift" "$SRC/PlanFacts.swift" "$SRC/PresencePing.swift" "$SRC/PromptBuilder.swift" "$SRC/RecoveryPolicy.swift" "$SRC/ResumeParser.swift" "$SRC/ScreenOcr.swift" "$SRC/ScreeningOptions.swift" "$SRC/SessionInsights.swift" "$SRC/SignInMessages.swift" "$SRC/StealthSelfTestRules.swift" "$SRC/StoryBank.swift" "$SRC/StoryEmbedder.swift" "$SRC/TextRx.swift" "$SRC/TranscriptTyping.swift" "$SRC/UpdateNoticeRules.swift" "$SRC/UplinkGovernor.swift" "$SRC/VocabTerms.swift" \
   "$ROOT/tools/regression/main.swift" "$ROOT/tools/regression/windows_answer_extras.swift" "$ROOT/tools/regression/windows_interview_turns.swift" "$ROOT/tools/regression/windows_routing_sweep.swift" "$ROOT/tools/regression/windows_shims.swift" -o "$BUILD/regressions"
-"$BUILD/regressions"
+"$BUILD/regressions" "$ROOT/InterviewCopilot/InterviewCopilot/ViewModels/MainViewModel.swift"
 
 # Customer-visible text follows the owner's copy rules: no dashes and no middle dots in anything a
 # person reads (Views, and the messages the view model puts on screen). Comments and log lines are

@@ -104,10 +104,17 @@ nonisolated enum ScreenOcr {
         let w = Double(width), h = Double(height)
         guard w > 0, h > 0 else { return nil }
         let shortEdge = min(w, h), longEdge = max(w, h)
-        let scale = wholeScreen ? min(1.0, maxShortEdgeWhole / shortEdge, maxLongEdgeWhole / longEdge)
+        // A capture as big as a screen gets the whole-screen caps whatever key took it: a maximised window on a 1080p
+        // display (1920x1050) was cut to 1536 wide, the size at which a red Compile Error was once lost. Decided from the
+        // pixels, so no earlier capture can leave a setting behind (Windows screen read fix 7, 2026-12-01).
+        let roomy = wholeScreen || shortEdge >= screenSizedShortEdge
+        let scale = roomy ? min(1.0, maxShortEdgeWhole / shortEdge, maxLongEdgeWhole / longEdge)
                                 : min(1.0, maxEdge / longEdge)
         return (max(1, Int((w * scale).rounded())), max(1, Int((h * scale).rounded())))
     }
+
+    /// A capture this tall on its short side is a screen's worth of content: 900 covers 1600x900 and up.
+    static let screenSizedShortEdge: Double = 900
 
     private static func scaledIfLarge(_ image: CGImage) -> CGImage {
         let longest = max(image.width, image.height)

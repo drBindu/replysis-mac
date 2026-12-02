@@ -2273,7 +2273,7 @@ class MainViewModel {
                     self.stopThinkingUI()
                     return
                 }
-                self.finishScreenAnswer(header: header, answer: final)
+                self.finishScreenAnswer(header: header, answer: final, raw: accumulated)
                 let wordsShown = ActivityLog.wordCount(final)
                 ActivityLog.record("answer_shown", ["ms_to_first_words": firstWordsMs, "ms_total": Int(Date().timeIntervalSince(askedAt) * 1000), "source": "screen", "words": wordsShown])
                 dlog("Screen analysis complete — \(final.count) chars", tag: "SCREEN")
@@ -2290,6 +2290,15 @@ class MainViewModel {
                 guard let self = self, self.answerStreamEpoch == epoch else { return }
                 dlog("Screen analysis error: \(err)", tag: "SCREEN")
                 self.returnToLive()   // a failed read is said where they are looking
+                // Whatever already arrived stays up. Replacing it with the error took away the part the candidate was already
+                // reading aloud, which a spoken answer that stops part way never does (Windows screen read fix 8).
+                let partial = accumulated.isEmpty ? "" : AnswerLayout.composeScreenAnswer(accumulated)
+                if !partial.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    self.aiAnswer = "\(header)\n\n\(partial)\n\n" + Self.screenAnswerStopped
+                    dlog("SCREEN: the answer stopped part way; the \(partial.count) characters that arrived stay up", tag: "SCREEN")
+                    self.stopThinkingUI()
+                    return
+                }
                 if err == "NO_CREDITS" {
                     // A screen read uses an answer too, so it says exactly the same thing.
                     self.showOutOfAnswers()
@@ -2347,7 +2356,7 @@ class MainViewModel {
     }
 
     /// A finished screen answer: kept in the answer history like every other, so ⌃⌥← and ⌃⌥→ reach older ones.
-    private func finishScreenAnswer(header: String, answer: String) {
+    private func finishScreenAnswer(header: String, answer: String, raw: String = "") {
         answerHistory.append(AnsweredTurn(question: header, answer: answer, at: Date()))
         if answerHistory.count > 60 { answerHistory.removeFirst() }
         if historyIndex != nil {
@@ -2358,10 +2367,15 @@ class MainViewModel {
         } else {
             aiAnswer = "\(header)\n\n\(answer)"
         }
-        PromptBuilder.shared.addToHistory(question: "Analyze what is on my screen", answer: answer)
+        // With its SCREEN NOTES, which the shown answer leaves out: they are written for the follow-up questions (Windows fix 5).
+        PromptBuilder.shared.addToHistory(question: "Analyze what is on my screen",
+                                          answer: AnswerLayout.screenAnswerForHistory(shown: answer, raw: raw))
         appendToSessionLog(q: "[Screen Analysis]", a: answer)
         stopThinkingUI()
     }
+
+    /// Said under a screen answer whose stream stopped part way, after the part that arrived.
+    static let screenAnswerStopped = "The rest of this answer did not arrive. Press F8 to read the screen again."
 
     /// Phrases the answer uses when it cannot see all of the question. NEED: is what the prompt asks for; the
     /// rest are what the model writes when it follows the spirit and not the letter.
