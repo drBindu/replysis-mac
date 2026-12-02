@@ -69,6 +69,13 @@ class DebugLog {
     // (hotkey registration, mic/engine, permissions) can be diagnosed after the fact
     // without Xcode — the single most useful thing for supporting real users.
     nonisolated static let logFileURL: URL = {
+        #if DEBUG
+        // Developer builds only: a test run can keep its own log, so several test apps running at once
+        // (one per worktree) do not interleave their lines in one file.
+        if let path = ProcessInfo.processInfo.environment["REPLYSIS_LOG_FILE"], !path.isEmpty {
+            return URL(fileURLWithPath: path)
+        }
+        #endif
         let logs = FileManager.default.urls(for: .libraryDirectory, in: .userDomainMask).first!
             .appendingPathComponent("Logs")
         try? FileManager.default.createDirectory(at: logs, withIntermediateDirectories: true)

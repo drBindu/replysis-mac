@@ -24,7 +24,7 @@ enum StealthWindows {
     static func setEnabled(_ on: Bool) {
         enabled = on
         install()
-        applyToAll()
+        applyToAll(via: "setEnabled")
     }
 
     static var wanted: NSWindow.SharingType { enabled ? .none : .readOnly }
@@ -32,13 +32,19 @@ enum StealthWindows {
     /// Windows the guard leaves alone. Only the self-test's control probe (developer builds) is ever in it.
     static var exempt = Set<ObjectIdentifier>()
 
-    static func apply(to window: NSWindow) {
+    static func apply(to window: NSWindow, via: String = "") {
         guard !exempt.contains(ObjectIdentifier(window)) else { return }
-        if window.sharingType != wanted { window.sharingType = wanted }
+        guard window.sharingType != wanted else { return }
+        let wasShowing = window.isVisible
+        window.sharingType = wanted
+        if enabled, wasShowing {
+            // Already on screen while a share could see it: whatever showed it did not go through orderWindow.
+            dlog("STEALTH: \(type(of: window)) \(Int(window.frame.width))x\(Int(window.frame.height)) was on screen before it was hidden (caught by \(via))", tag: "STEALTH")
+        }
     }
 
-    static func applyToAll() {
-        for window in NSApp.windows { apply(to: window) }
+    static func applyToAll(via: String = "timer") {
+        for window in NSApp.windows { apply(to: window, via: via) }
     }
 
     private static func install() {
@@ -53,8 +59,8 @@ enum StealthWindows {
             center.addObserver(forName: name, object: nil, queue: .main) { note in
                 MainActor.assumeIsolated {
                     guard let window = note.object as? NSWindow else { return }
-                    apply(to: window)
-                    if let sheet = window.attachedSheet { apply(to: sheet) }
+                    apply(to: window, via: name.rawValue)
+                    if let sheet = window.attachedSheet { apply(to: sheet, via: name.rawValue) }
                 }
             }
         }
@@ -76,7 +82,7 @@ extension NSWindow {
     /// (the call below reaches it because the two implementations were exchanged; orderWindow:relativeTo: is order(_:relativeTo:) in Swift).
     @objc fileprivate func stealth_orderWindow(_ place: NSWindow.OrderingMode, relativeTo other: Int) {
         if place != .out {
-            MainActor.assumeIsolated { StealthWindows.apply(to: self) }
+            MainActor.assumeIsolated { StealthWindows.apply(to: self, via: "orderWindow") }
         }
         stealth_orderWindow(place, relativeTo: other)
     }

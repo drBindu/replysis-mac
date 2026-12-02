@@ -1844,6 +1844,7 @@ class MainViewModel {
         refreshHotkeyGate()
         updateMicUI()
         dlog("INTERVIEW: started (\(autoModeEnabled ? "Auto" : "Manual"), microphone and computer sound)", tag: "FLOW")
+        ScreenOcr.warmUp()   // the first screen read of the interview does not wait for the text reader to load
         diaryTurnPause = false
         ActivityLog.record("interview_started", ["mode": autoModeEnabled ? "auto" : "manual"])
         if phoneOnly {
@@ -1986,6 +1987,11 @@ class MainViewModel {
         }
     }
 
+    /// How many times answerEpoch moved only because the answer history was browsed.
+    private var historyEpochBumps = 0
+    /// answerEpoch without the history browsing: it moves only when an answer is replaced, so a stream checks this.
+    var answerStreamEpoch: Int { answerEpoch - historyEpochBumps }
+
     func returnToLive() {
         guard historyIndex != nil else { return }
         historyIndex = nil
@@ -1994,6 +2000,7 @@ class MainViewModel {
         aiAnswer = liveAnswer
         transcript = liveTranscript
         answerEpoch += 1          // scroll back to the top of the live answer
+        historyEpochBumps += 1    // moving through the history is not a new answer: streams carry on
         dlog("HISTORY: back to the live answer", tag: "HISTORY")
     }
 
@@ -2003,6 +2010,7 @@ class MainViewModel {
         transcript = turn.question
         aiAnswer = turn.answer
         answerEpoch += 1
+        historyEpochBumps += 1
         dlog("HISTORY: showing answer \(i + 1) of \(answerHistory.count)", tag: "HISTORY")
     }
 
@@ -2139,25 +2147,38 @@ class MainViewModel {
                 }
             }
         } else {
+            // The raw capture is kept: the signature and the words are read straight off it, and it is encoded
+            // only when the picture is what goes. Encoding first and decoding the PNG back to read its words
+            // (twice: once for the signature, once for the reader) cost a whole screen's encode on every read.
+            var raw: CGImage?
             if capturingWholeScreen, pendingRegionRect == nil, let prepared = freshPreparedShot() {
                 dlog("SCREEN: using the capture from \(Int(Date().timeIntervalSince(preparedShotDataAt) * 1000))ms ago; no capture wait", tag: "SCREEN")
                 imageData = prepared
+                signature = await Self.offMain { Self.coarseSignature(prepared) }
             } else {
-                imageData = await captureScreen()
+                guard let image = await captureCGImage() else { screenCaptureUnavailable(); return }
+                raw = image
+                nonisolated(unsafe) let shot = image
+                signature = await Self.offMain { Self.coarseSignature(image: shot) }
             }
-            guard let data = imageData, !data.isEmpty else { screenCaptureUnavailable(); return }
-            signature = await Self.offMain { Self.coarseSignature(data) }
             // When the picture went up while they were still speaking, the question carries its id and
             // not two hundred kilobytes. Nil falls back to sending the bytes.
             imageIds = usableImageIds(matching: signature)
             // Nothing was sent ahead (Read screen, a screen that moved, an interview that has only just
             // begun). A picture sent now waits for the server to read it: 4 to 16 seconds on the live server,
             // against under one second for the same screen as words. So the words are read here and sent, and
-            // the picture only goes when the screen has hardly any text to read.
+            // the picture only goes when the screen has hardly any text to read. They are read from the same
+            // pixels the picture would have carried, so what the reader sees is unchanged.
+            let whole = capturingWholeScreen
             if imageIds == nil, Self.wordsBeforePicture {
                 let started = Date()
-                let decoded = await Self.offMain { NSBitmapImageRep(data: data)?.cgImage }
-                if let image = decoded, let words = await Self.readWords(from: image) {
+                nonisolated(unsafe) let rawShot = raw
+                let held = imageData
+                let pixels = await Self.offMain { () -> CGImage? in
+                    if let rawShot { return Self.scaledForUpload(rawShot, wholeScreen: whole) }
+                    return held.flatMap { NSBitmapImageRep(data: $0)?.cgImage }
+                }
+                if let image = pixels, let words = await Self.readWords(from: image) {
                     screenWords = words
                     imageData = nil
                     dlog("SCREEN: nothing was sent ahead; read \(words.count) characters from the screen in \(Int(Date().timeIntervalSince(started) * 1000))ms and sending those instead of a picture", tag: "SCREEN")
@@ -2165,6 +2186,11 @@ class MainViewModel {
                     dlog("SCREEN: nothing was sent ahead and the screen has no readable words; sending the picture", tag: "SCREEN")
                 }
             }
+            if imageIds == nil, screenWords == nil, imageData == nil, let rawShot = raw {
+                nonisolated(unsafe) let shot = rawShot
+                imageData = await Self.offMain { Self.encodeCapture(shot, wholeScreen: whole) }
+            }
+            guard imageIds != nil || screenWords != nil || !(imageData ?? Data()).isEmpty else { screenCaptureUnavailable(); return }
         }
 
         dlog("Screen captured: \(imageData?.count ?? 0) bytes\(screenWords != nil ? ", words instead" : "")\(imageIds != nil ? ", sent ahead" : "")", tag: "SCREEN")
@@ -2183,7 +2209,10 @@ class MainViewModel {
         showThinking = true
         var accumulated = ""; var tokenCount = 0
         var firstWordsMs = -1
-        let epoch = answerEpoch   // ignore stale callbacks if the answer is replaced
+        // Ignore stale callbacks if the answer is replaced (Clear, New, a mode change, another read). Looking at an
+        // older answer (⌃⌥← / ⌃⌥→) does not replace it: that used to drop the read mid-stream, leave the app busy
+        // so the next F8 or F9 did nothing for 45 seconds, and lose an answer the server had already charged for.
+        let epoch = answerStreamEpoch
         _ = label
 
         let requestAt = Date()
@@ -2198,7 +2227,7 @@ class MainViewModel {
             imageIds: imageIds,
             screenText: screenWords,
             onToken: { [weak self] token in
-                guard let self = self, self.answerEpoch == epoch else { return }
+                guard let self = self, self.answerStreamEpoch == epoch else { return }
                 accumulated += token; tokenCount += 1
                 if tokenCount == 1 {
                     self.showThinking = false
@@ -2210,13 +2239,16 @@ class MainViewModel {
                 // shows while it streams is cleaned with the same pipeline the finished answer gets, so
                 // headings and fences never show raw and then jump into place at the end.
                 if tokenCount <= 3 || tokenCount % 3 == 0 || token.contains("\n") {
-                    self.aiAnswer = "\(header)\n\n\(AnswerLayout.composeScreenAnswer(accumulated))"
+                    let shown = "\(header)\n\n\(AnswerLayout.composeScreenAnswer(accumulated))"
+                    // While an older answer is being read the new one fills in underneath, one ⌃⌥→ away.
+                    if self.historyIndex != nil { self.liveAnswer = shown } else { self.aiAnswer = shown }
                 }
             },
             onDone: { [weak self] in
-                guard let self = self, self.answerEpoch == epoch else { return }
+                guard let self = self, self.answerStreamEpoch == epoch else { return }
                 let final = AnswerLayout.composeScreenAnswer(accumulated)
                 guard !final.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                    self.returnToLive()
                     self.aiAnswer = "Screen AI returned no answer. Please try again."
                     self.stopThinkingUI()
                     return
@@ -2235,8 +2267,9 @@ class MainViewModel {
                 Task { [weak self] in await self?.fetchCredits() }
             },
             onError: { [weak self] err in
-                guard let self = self, self.answerEpoch == epoch else { return }
+                guard let self = self, self.answerStreamEpoch == epoch else { return }
                 dlog("Screen analysis error: \(err)", tag: "SCREEN")
+                self.returnToLive()   // a failed read is said where they are looking
                 if err == "NO_CREDITS" {
                     // A screen read uses an answer too, so it says exactly the same thing.
                     self.showOutOfAnswers()
@@ -2297,7 +2330,14 @@ class MainViewModel {
     private func finishScreenAnswer(header: String, answer: String) {
         answerHistory.append(AnsweredTurn(question: header, answer: answer, at: Date()))
         if answerHistory.count > 60 { answerHistory.removeFirst() }
-        aiAnswer = "\(header)\n\n\(answer)"
+        if historyIndex != nil {
+            // Reading an older answer is not interrupted, the same as a spoken answer (finishAI).
+            liveAnswer = "\(header)\n\n\(answer)"
+            newerAnswerWaiting = true
+            newerAnswerCount += 1
+        } else {
+            aiAnswer = "\(header)\n\n\(answer)"
+        }
         PromptBuilder.shared.addToHistory(question: "Analyze what is on my screen", answer: answer)
         appendToSessionLog(q: "[Screen Analysis]", a: answer)
         stopThinkingUI()
@@ -2975,23 +3015,24 @@ class MainViewModel {
     /// 2.3-13.4% of a core with screen answers on against 1.1-2.2% with them off, and
     /// almost all of that is encoding a screen that has not changed.
     nonisolated static func encodeCapture(_ cgImage: CGImage, wholeScreen wholeScreenCapture: Bool) -> Data? {
-            // Downscale by the LONGEST edge (the old code only ever considered width, so a
-            // tall narrow window came through far larger than intended).
-            let origW = Double(cgImage.width), origH = Double(cgImage.height)
-            guard origW > 0, origH > 0 else { return nil }
-            // Never upscale, and cap the SHORT edge too — the short edge is what the model
-            // downscales to, so it is the one that decides whether text survives.
-            let shortEdge = min(origW, origH), longEdge = max(origW, origH)
-            let scale: Double
-            if wholeScreenCapture {
-                scale = min(1.0, Self.visionMaxShortEdgeFullScreen / shortEdge,
-                                 Self.visionMaxLongEdgeFullScreen / longEdge)
-            } else {
-                scale = min(1.0, Self.visionMaxEdge / longEdge)
-            }
-            let newW  = max(1, Int((origW * scale).rounded()))
-            let newH  = max(1, Int((origH * scale).rounded()))
+        guard let scaled = scaledForUpload(cgImage, wholeScreen: wholeScreenCapture) else { return nil }
+        // PNG, not JPEG. A screenshot is text on flat colour — the exact case JPEG is
+        // worst at. Its ringing around glyph edges is the difference between the model
+        // reading "l" and reading "1", which in code is a wrong answer.
+        let rep = NSBitmapImageRep(cgImage: scaled)
+        return Self.encodeWithinBudget(rep, width: scaled.width, height: scaled.height)
+    }
 
+    /// A capture scaled to what is uploaded, before any encoding. The words read in place of a picture are
+    /// read from these same pixels.
+    nonisolated static func scaledForUpload(_ cgImage: CGImage, wholeScreen wholeScreenCapture: Bool) -> CGImage? {
+            // Downscale by the LONGEST edge, never upscale, and cap the SHORT edge too for a whole
+            // screen: the short edge is what the model downscales to, so it decides whether text survives.
+            guard let size = ScreenOcr.uploadSize(width: cgImage.width, height: cgImage.height,
+                                                         wholeScreen: wholeScreenCapture, maxEdge: Self.visionMaxEdge,
+                                                         maxShortEdgeWhole: Self.visionMaxShortEdgeFullScreen,
+                                                         maxLongEdgeWhole: Self.visionMaxLongEdgeFullScreen) else { return nil }
+            let newW = size.width, newH = size.height
             guard let ctx = CGContext(
                 data: nil, width: newW, height: newH,
                 bitsPerComponent: 8, bytesPerRow: 0,
@@ -3000,13 +3041,7 @@ class MainViewModel {
             ) else { return nil }
             ctx.interpolationQuality = .high
             ctx.draw(cgImage, in: CGRect(x: 0, y: 0, width: newW, height: newH))
-            guard let scaled = ctx.makeImage() else { return nil }
-
-            // PNG, not JPEG. A screenshot is text on flat colour — the exact case JPEG is
-            // worst at. Its ringing around glyph edges is the difference between the model
-            // reading "l" and reading "1", which in code is a wrong answer.
-            let rep  = NSBitmapImageRep(cgImage: scaled)
-            return Self.encodeWithinBudget(rep, width: newW, height: newH)
+            return ctx.makeImage()
     }
 
     // MARK: - Transcript Polling

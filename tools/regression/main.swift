@@ -863,6 +863,24 @@ do {
 }
 
 do {
+    // A screen read with nothing sent ahead reads its words from the capture scaled to the upload size, with no
+    // picture encoded first (the encode and two PNG decodes were most of the wait before the request).
+    let retina = ScreenOcr.uploadSize(width: 2880, height: 1800, wholeScreen: true)
+    check(retina?.width == 1760 && retina?.height == 1100, "screen size: a Retina screen is read and sent at a 1100 short edge")
+    let wide = ScreenOcr.uploadSize(width: 5120, height: 1440, wholeScreen: true)
+    check(wide?.width == 2560 && wide?.height == 720, "screen size: a very wide screen is capped at a 2560 long edge")
+    let win = ScreenOcr.uploadSize(width: 3000, height: 2000, wholeScreen: false)
+    check(win?.width == 1536 && win?.height == 1024, "screen size: a window is capped at a 1536 long edge")
+    let small = ScreenOcr.uploadSize(width: 900, height: 600, wholeScreen: false)
+    check(small?.width == 900 && small?.height == 600, "screen size: a small window is never made larger")
+    check(ScreenOcr.uploadSize(width: 0, height: 600, wholeScreen: true) == nil, "screen size: an empty capture has no size")
+    // The text reader is loaded once when the interview starts, so the first read does not pay for it.
+    check(ScreenOcr.warmUpImage().map { $0.width == 320 && $0.height == 48 } == true, "text reader warm up: has a picture to read")
+    let once = OnceFlag()
+    check(once.swap(true) == false && once.swap(true) == true, "text reader warm up: runs once per launch")
+}
+
+do {
     var tries = 0
     let copied = await Clipboard.copy("let x = 1", attempts: 5, pause: 0.01) { _ in tries += 1; return tries >= 3 }
     check(copied && tries == 3, "clipboard: a copy that fails twice because another program holds it succeeds on the third try")
