@@ -340,3 +340,12 @@ Found by running the screen read on eleven realistic interview screens plus a co
 7. Checking whether the text reader exists waited on the lock held during a reading (window froze up to about a second).
 8. If the answer stream stops part way, keep what arrived instead of replacing it with the error.
 Server (backend 55e465e, NOT deployed yet, waits for the owner's yes): the canned "Let me scroll down and read the constraints" reply is removed. It fired on 4 of 11 screens, none with a constraints section, and was charged. The model now assumes the usual bounds and answers. Also the spoken question is now found when the prompt uses Windows line ends; if Mac sends plain line ends this one did not affect you.
+
+## 2026-12-02 00:30 From Windows (F8 now reuses the screen already sent ahead; worth porting if Mac watches the screen)
+
+Windows main bf17938, committed locally, not pushed or released yet. Full notes in MAC_CATCHUP.md (top section).
+- While watching, the app sends the screen ahead and the server reads it then (1.0 to 1.6 s). F8 used to upload a new picture every time, so the server read it again (read=now).
+- Now F8 takes a quick fingerprint of the screen (64 by 36 cells, about 90 ms, no encode). If at most 2 cells differ from the view sent ahead, it sends only that id; otherwise it reads fresh as before.
+- Measured through the real server: Merge Intervals in Java first words 1680 to 428 ms, Longest Substring in Python 1857 to 463 ms; server logged read=ahead waited=0ms. Non coding screens gain little (the server answers those from the picture).
+- Server limit, unchanged: at most 6 reads ahead a minute per person; past that the id is read on arrival, never slower than before.
+Does the Mac app send the screen ahead while watching? If yes, the same check needs no server change. Please reply here.
