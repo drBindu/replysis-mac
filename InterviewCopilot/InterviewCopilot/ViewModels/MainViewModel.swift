@@ -500,12 +500,12 @@ class MainViewModel {
         // Coming back to the window (from the website, after paying) asks again for an empty balance.
         focusObserver = NotificationCenter.default.addObserver(
             forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
-            Task { @MainActor [weak self] in self?.refreshEmptyBalanceOnFocus() }
+            Task { @MainActor [weak self] in self?.refreshEmptyBalanceOnFocus(); self?.checkLatePermissionGrant() }
         }
         // The window can take focus without the app activating (a panel that does not activate), so a window becoming key counts too.
         keyWindowObserver = NotificationCenter.default.addObserver(
             forName: NSWindow.didBecomeKeyNotification, object: nil, queue: .main) { [weak self] _ in
-            Task { @MainActor [weak self] in self?.refreshEmptyBalanceOnFocus() }
+            Task { @MainActor [weak self] in self?.refreshEmptyBalanceOnFocus(); self?.checkLatePermissionGrant() }
         }
         restoreSession()
         // Proven, not trusted: test the hiding 4 s after start, before any interview (Windows, 2026-10-22).
@@ -635,6 +635,7 @@ class MainViewModel {
     private func checkAndRequestPermissions() {
         permInputMonitoring = MainViewModel.inputMonitoringGranted()
         permAccessibility   = AXIsProcessTrusted()
+        permissionsKnown = true
         // CGPreflightScreenCaptureAccess() is a cheap, one-shot status READ (not a capture
         // call), so it's safe here — the old "never call it" note was about repeatedly
         // POLLING actual ScreenCaptureKit content APIs, which shows a persistent "Currently
@@ -769,7 +770,16 @@ class MainViewModel {
         self.permInputMonitoring = inputMonitoring
         let prevAX = self.permAccessibility
         self.permAccessibility   = accessibility
+        let micWasGranted = self.permMicrophone
         self.permMicrophone      = micStatus == .authorized
+        // The microphone allowed later in System Settings: the engine picked its sources at start (computer sound only), so it
+        // starts again with the microphone, as the in-app prompt already does. Otherwise the candidate was never heard until
+        // something else restarted it (review 2026-12-02).
+        if !micWasGranted && self.permMicrophone && self.engine.isRunning {
+            dlog("PERM: the microphone was allowed in System Settings; restarting the engine with it", tag: "PERM")
+            self.primeMicIfPermitted()
+            self.restartEngineForSettingChange()
+        }
         self.micDenied           = micStatus == .denied
         // CGPreflightScreenCaptureAccess() is a cheap status READ, safe to poll —
         // it's actually calling into ScreenCaptureKit content (SCShareableContent
@@ -896,6 +906,26 @@ class MainViewModel {
 
     /// A permission was granted that needs a relaunch; done once the interview is over (see the permission poll).
     private var permissionRelaunchPending = false
+
+    /// Accessibility allowed after the 5-minute permission poll stopped: the global keys stayed dead with no message until a
+    /// relaunch (review 2026-12-02). Checked when the window gets focus and when an interview ends; the relaunch still never
+    /// happens in the middle of an interview.
+    private var permissionsKnown = false
+
+    func checkLatePermissionGrant() {
+        // Only once the first permission check has run: before it, permAccessibility is simply not known yet, and a
+        // relaunch from here would start the next copy in the same state (a loop).
+        guard permissionsKnown else { return }
+        if !permAccessibility && AXIsProcessTrusted() {
+            permAccessibility = true
+            permissionRelaunchPending = true
+            dlog("PERM: Accessibility was allowed after launch; relaunching once no interview is running", tag: "PERM")
+        }
+        if permissionRelaunchPending, appStep != .interview, !isProcessing, !isScreenAnalyzing {
+            permissionRelaunchPending = false
+            MainViewModel.relaunchApp()
+        }
+    }
 
     static func relaunchApp() {
         guard !isRelaunching else { return }
@@ -1928,6 +1958,10 @@ class MainViewModel {
         sessionsOpen = true
         refreshHotkeyGate()
         if hadSession { dlog("INTERVIEW: session \(number) finished and opened in Past sessions", tag: "FLOW") }
+        // Phone only hid every window for the interview; once it is over they come back, or the app (no Dock icon) could
+        // only be found again with a shortcut (review 2026-12-02: Stop pressed on the phone left it hidden).
+        if phoneOnlyHidden { setPhoneOnlyHidden(false, why: "interview finished") }
+        checkLatePermissionGrant()
         ActivityLog.record("interview_finished", ["minutes": diaryMinutes, "answers": diaryAnswers])
         return nil
     }
@@ -5762,6 +5796,12 @@ class MainViewModel {
         transcriptTimer?.invalidate(); transcriptTimer = nil
         thinkingTimer?.invalidate();   thinkingTimer = nil
         creditsTimer?.invalidate();    creditsTimer = nil
+        // Signed out in the middle of an interview: the next person must start on Setup, not inside a running interview with
+        // the microphone open and the clock going (review 2026-12-02).
+        stopListeningForSetup()
+        if appStep == .interview { appStep = .setup }
+        interviewStarted = false
+        if phoneOnlyHidden { setPhoneOnlyHidden(false, why: "signed out") }
         showCreditsBadge = false; creditsText = "—"; endSession()
         showProfile = false
         refreshHotkeyGate()   // re-lock Space out globally now that the user is signed out

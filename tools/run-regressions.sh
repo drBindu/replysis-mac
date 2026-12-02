@@ -189,3 +189,7 @@ echo "PHONE CHECK: hiding for phone only keeps the answer being written"
 grep -q 'min(now.timeIntervalSince(start), maxInterval)' "$VM" && grep -A3 'func reconnectAfterWake() {' "$VM" | grep -q 'listeningSince = Date()' \
   || { echo "METER CHECK FAILED: a sleeping Mac can be billed as listening"; exit 1; }
 echo "METER CHECK: sleep is never billed as listening"
+grep -A8 'let micWasGranted = self.permMicrophone' "$VM" | grep -q 'restartEngineForSettingChange()' || { echo "PERM CHECK FAILED: a microphone allowed later is never used"; exit 1; }
+grep -A8 'Signed out in the middle of an interview' "$VM" | grep -q 'appStep = .setup' || { echo "SIGN OUT CHECK FAILED: the next person can land inside a running interview"; exit 1; }
+grep -A3 'finished and opened in Past sessions' "$VM" | grep -q 'setPhoneOnlyHidden(false' || { echo "PHONE CHECK FAILED: phone only leaves the windows hidden after Finish"; exit 1; }
+echo "FLOW CHECK: a late microphone is used, sign out returns to Setup, Finish shows the windows again"
