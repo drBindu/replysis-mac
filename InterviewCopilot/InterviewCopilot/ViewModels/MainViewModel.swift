@@ -1686,6 +1686,7 @@ class MainViewModel {
         case "source-interviewer": noteTurnSource("interviewer")   // what the engine's ">>> SOURCE" lines do, for tests
         case "source-candidate": noteTurnSource("candidate")
         case "signout": signOut()
+        case "reopen":  _ = NSApp.delegate?.applicationShouldHandleReopen?(NSApp, hasVisibleWindows: false)   // what the Dock does
         #if DEBUG
         case let c where c.hasPrefix("freezemain "):   // tests only: hold the main thread, as a real freeze would
             Thread.sleep(forTimeInterval: Double(c.dropFirst("freezemain ".count)) ?? 0)
@@ -1762,7 +1763,7 @@ class MainViewModel {
         case "stallstart": StallMonitor.start(); StallMonitor.reset()
         case "stallreport": dlog("STALL: \(StallMonitor.summary)\nSTALL timeline: \(StallMonitor.timeline)", tag: "FLOW")
         #endif
-        case "dump":     dlog("FLOWSTATE: step=\(appStep) sessions=\(sessionsOpen) answer='\(aiAnswer.prefix(60).replacingOccurrences(of: "\n", with: " "))' transcript='\(transcript.prefix(40))' shownQuestion='\(transcriptForDisplay.prefix(40))' history=\(answerHistory.count) detailed=\(answerDetailed) badge='\(creditsText)' plan='\(creditsPlanText)' alert='\(alertTitle)' phoneonly=\(phoneOnlyHidden) auto=\(autoModeEnabled) screenshare='\(screenShareState.label)' update='\(updateNoticeText)' hint='\(aiAnswerHint.prefix(50))'", tag: "FLOW")
+        case "dump":     dlog("FLOWSTATE: step=\(appStep) sessions=\(sessionsOpen) answer='\(aiAnswer.prefix(60).replacingOccurrences(of: "\n", with: " "))' transcript='\(transcript.prefix(40))' shownQuestion='\(transcriptForDisplay.prefix(40))' history=\(answerHistory.count) detailed=\(answerDetailed) badge='\(creditsText)' plan='\(creditsPlanText)' alert='\(alertTitle)' phoneonly=\(phoneOnlyHidden) panelshown=\(mainPanel?.isVisible ?? false) auto=\(autoModeEnabled) screenshare='\(screenShareState.label)' update='\(updateNoticeText)' hint='\(aiAnswerHint.prefix(50))'", tag: "FLOW")
         default:
             // "ask What is a queue?" types the question into the Ask bar and sends it.
             if action.hasPrefix("ask ") { askManually(String(action.dropFirst(4))) }
@@ -5549,7 +5550,9 @@ class MainViewModel {
     }
 
     func setPhoneOnlyHidden(_ hide: Bool, why: String) {
-        guard hide != phoneOnlyHidden else { return }
+        // Hiding is always done, even when the flag already says hidden: a window brought back another way (the Dock, Finder,
+        // a second launch) left the flag set, and the next Start then left the interview showing on the Mac (review 2026-12-02).
+        guard hide || phoneOnlyHidden else { return }
         if hide {
             phoneOnlyHidden = true
             if showCameraOverlay, let overlay = AnswerOverlayWindow.shared { overlay.orderOut(nil) }

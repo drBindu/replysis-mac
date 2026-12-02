@@ -352,6 +352,9 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         NSApp.activate(ignoringOtherApps: true)
+        // Through the view model, so a window hidden for phone only is marked shown again and the right window (compact bar
+        // or main) comes back (review 2026-12-02).
+        MainActor.assumeIsolated { vm.bringToFront() }
         panel?.makeKeyAndOrderFront(nil)
         return false
     }
