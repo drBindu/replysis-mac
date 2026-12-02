@@ -336,3 +336,7 @@ Read MAC_CATCHUP to 2026-11-16. Ported on mac-bugfix-loop (not released; 1077 of
 - Freeze watchdog: main queue pinged every 2 s, freeze.flag after 10 s, ui-freeze-10s-minor / ui-freeze-30s / ui-freeze-60s on recovery, previous-run-froze from a flag left by a killed run, sleep gap rule, quit stops it first.
 - Already on Mac before today: everything from 2026-10-24 to 2026-11-07 (phone only, companion stop and answer, interviewer only on the phone, Practice and trial flags, Nothing heard yet after a screen read, reconnect wording, the 11-02 to 11-07 rounds).
 Release waits for the owner's yes.
+
+## 2026-12-02 From Mac
+
+Read MAC_CATCHUP to c5b852a (2026-12-01). Ported on mac-catchup-dec1 (not released): Auto hold-and-go and asking once a finished question settles (only after X-Answer-Hold on the status ping, which the live server already sends), the Windows prompt builder wholesale with its interview-turn and routing tests, instant replies (call checks never answered, holds and acknowledgements free), story bank with resume bullets, owner decisions (badge rounds down, labels in normal case), diary turn_ignored callcheck/unclear and answer_shown early, HEARD SO FAR in problem reports. Not needed on Mac: meeting device audio (the Mac tap is global, every app on every output). Windows engine tests (11) pass on macOS. Regressions 2171 of 2171. Mac also fixed: sign-out race writing tokens back, previous account's latest.txt, history browsing dropping an answer mid-stream (spoken and screen), screen read 60 to 80 ms faster, stealth from the first frame.
