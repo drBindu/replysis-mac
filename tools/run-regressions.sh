@@ -122,8 +122,8 @@ echo "COMPACT CHECK: the compact bar gets the view model"
 
 # No test may ever use the owner's real data folder (2026-12-02: a test signed in as a fake account in the real folder and the
 # app cleared the owner's resume and interviews). Scripts must not name it, and the app sends every test run elsewhere.
-if grep -lE 'Application Support' "$ROOT"/tests/scenarios/*.sh "$ROOT"/tests/scenarios/*.py 2>/dev/null | grep -q .; then
-  echo "DATA CHECK FAILED: a test script names the real Application Support folder:"; grep -lE 'Application Support' "$ROOT"/tests/scenarios/*.sh "$ROOT"/tests/scenarios/*.py; exit 1; fi
+if grep -lE 'Application\\? Support|Application%20Support' "$ROOT"/tests/scenarios/* "$ROOT"/tools/*.sh "$ROOT"/tools/*.py 2>/dev/null | grep -v run-regressions.sh | grep -q .; then
+  echo "DATA CHECK FAILED: a test script names the real Application Support folder:"; grep -lE 'Application\\? Support|Application%20Support' "$ROOT"/tests/scenarios/* "$ROOT"/tools/*.sh "$ROOT"/tools/*.py | grep -v run-regressions.sh; exit 1; fi
 echo "DATA CHECK: no test script names the real data folder; every Debug test run gets its own"
 # Labels in normal case, not capitals (owner, 2026-12-01; Windows 2d5fe7b). The status beside the mic (READY, LISTENING ...) is in the
 # locked top bar and stays; MORE TO SAY stays as Windows keeps it.
