@@ -85,7 +85,7 @@ check(PromptBuilder.stripMarkdownPreservingCode(code) == code, "code multiplicat
 check(PromptBuilder.stripMarkdownPreservingCode("**Summary**") == "Summary", "prose emphasis cleaned")
 for i in 0..<85 { builder.addToHistory(question: "Question \(i)", answer: "Answer \(i)") }
 check(builder.history.count == 80, "history memory bounded")
-let messages = builder.buildMessages(resumeFacts: "Synthetic candidate. Five years of Swift.", currentQuestion: "What is an actor?", jobContext: "Mobile engineer")
+let messages = builder.buildMessages(resumeFacts: "Synthetic candidate. Five years of Swift.", currentQuestion: "What is an actor?")
 check(messages.count == 26, "only twelve prior turns sent to model")
 check(messages.last?["content"]?.contains("QUESTION: What is an actor?") == true, "latest question reaches prompt")
 check(messages.first?["content"]?.contains("Synthetic candidate") == true, "resume reaches prompt")
@@ -1425,6 +1425,10 @@ do {
     check(ActivityLog.mayRecord("answer_shown", at: 1, last: ["answer_shown": 0]), "diary: other events are never limited")
     check(ActivityLog.wordCount("I would use a hash map.\nThat is linear.") == 9, "diary: words are counted, only the number is kept")
 }
+
+// ── Windows answer rules, 2026-11-29 to 12-01 (MAC_CATCHUP): the Windows test sentences, ported ──
+runWindowsInterviewTurnTests()
+runWindowsRoutingSweep()
 
 print("RESULT: \(passed) passed, \(failed) failed")
 exit(failed == 0 ? 0 : 1)

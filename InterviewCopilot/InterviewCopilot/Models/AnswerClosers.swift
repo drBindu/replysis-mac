@@ -40,10 +40,32 @@ enum AnswerClosers {
         return offer.firstMatch(in: plain, range: NSRange(plain.startIndex..., in: plain)) != nil
     }
 
+    // The model's note to itself about the answer's shape, on its own line at the end (Windows round 97, live model: "Yes, I
+    // handle escalations ... targets.\n\n(Note: No MORE TO SAY section needed.)"). A note about the subject itself is never
+    // matched: it must be on a line of its own and talk about the format.
+    private static let formatNote =
+        #"\n[ \t]*\(?[ \t]*(?:note|n\.?b\.?)[ \t]*:[^\n]*\b(?:more to say|format|word count|word limit|as instructed|instructions?|"# +
+        #"bullets?|section (?:needed|required|added|skipped|omitted)|kept (?:this|it) (?:short|brief))\b[^\n]*$"#
+
+    // An empty MORE TO SAY said in words (Windows round 101: "... on AWS EKS.\n\nNo MORE TO SAY" left "No" as the last line).
+    private static let emptyMore =
+        #"\n[ \t]*\(?[ \t]*(?:(?:no|none)[ \t]+)?MORE TO SAY\b[ \t:.\-]*(?:\n[ \t]*)?(?:\(?[ \t]*(?:none|n/?a|nothing(?: (?:to add|more))?|not needed)[ \t]*\)?[ \t.]*)?\)?$"#
+
+    /// Takes the model's own closing notes about the answer's format off the end, and an empty MORE TO SAY.
+    static func stripFormatNotes(_ text: String) -> String {
+        if text.isEmpty { return text }
+        let original = trimEnd(text)
+        var result = original
+        while let m = result.rxMatch(formatNote, .caseInsensitive) { result = trimEnd(result.utf16Prefix(m.start)) }
+        if let empty = result.rxMatch(emptyMore, .caseInsensitive) { result = trimEnd(result.utf16Prefix(empty.start)) }
+        return result.utf16Length == original.utf16Length ? text : result
+    }
+
     /// - Parameter allowClosingQuestion: True when the interviewer has just invited the candidate's
     ///   questions. Then a closing question IS the answer and stays; offers to say more are still taken off.
     static func stripTrailingOffer(_ text: String, allowClosingQuestion: Bool = false) -> String {
         if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return text }
+        let text = stripFormatNotes(text)
 
         // Inside code, or ending on code: nothing here is prose to tidy.
         if countFences(text) % 2 == 1 { return text }
