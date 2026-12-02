@@ -40,6 +40,8 @@ reads=$(echo "$T" | grep -c "LATENCY: screen first word")
 # Between the key and the request of a words read, no picture is encoded ("Screen capture: N bytes PNG|JPEG").
 enc=$(echo "$T" | awk '/Screen analysis triggered|FLOWSCRIPT: ask/{open=1; e=0} /Screen capture: [0-9]+ bytes/{if(open)e=1} /Screen captured: 0 bytes, words instead/{if(open&&e)n++; open=0} END{print n+0}')
 [ "$enc" -eq 0 ] && echo "  PASS  a read that sends words encodes no picture" || { echo "  FAIL  $enc reads that sent words encoded a picture first"; fail=1; }
+r=$(echo "$T" | grep -n "text reader ready" | head -1 | cut -d: -f1); f=$(echo "$T" | grep -n "Screen analysis triggered" | head -1 | cut -d: -f1)
+[ -n "$r" ] && [ -n "$f" ] && [ "$r" -lt "$f" ] && echo "  PASS  the text reader was loaded at Start, before the first read" || { echo "  FAIL  the text reader was not loaded before the first read"; fail=1; }
 echo "$T" | grep -q "FLOWSTATE: .*answer='From your screen" && echo "  PASS  the last answer is on screen" || { echo "  FAIL  the last answer is not on screen"; fail=1; }
 echo "$T" | grep -E "LATENCY: screen|SCREEN: (nothing was sent|using the capture|question carries|slow line)|Screen captured" | sed 's/^\[[0-9:.]*\] //' | cut -c1-200
 echo "-- first word, ms (F9 x$N, F8 x$N, watch x$N):"

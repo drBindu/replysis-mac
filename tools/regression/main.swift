@@ -868,6 +868,10 @@ do {
     let small = ScreenOcr.uploadSize(width: 900, height: 600, wholeScreen: false)
     check(small?.width == 900 && small?.height == 600, "screen size: a small window is never made larger")
     check(ScreenOcr.uploadSize(width: 0, height: 600, wholeScreen: true) == nil, "screen size: an empty capture has no size")
+    // The text reader is loaded once when the interview starts, so the first read does not pay for it.
+    check(ScreenOcr.warmUpImage().map { $0.width == 320 && $0.height == 48 } == true, "text reader warm up: has a picture to read")
+    let once = OnceFlag()
+    check(once.swap(true) == false && once.swap(true) == true, "text reader warm up: runs once per launch")
 }
 
 do {

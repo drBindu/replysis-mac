@@ -62,6 +62,38 @@ nonisolated enum ScreenOcr {
         return letters < OcrLayout.minUsefulChars ? nil : text
     }
 
+    /// Loads the text reader before the first screen read needs it. The first read of a run pays for loading the
+    /// recognizer (measured about 100 ms more than every read after it), and the first read of an interview is
+    /// the one most often asked for. Runs once per launch, in the background, on a small picture of a few words.
+    static func warmUp() {
+        guard !warmed.swap(true) else { return }
+        Task.detached(priority: .utility) {
+            let started = Date()
+            guard let image = warmUpImage() else { return }
+            let request = VNRecognizeTextRequest()
+            request.recognitionLevel = .accurate
+            request.usesLanguageCorrection = false
+            request.recognitionLanguages = ["en-US"]
+            try? VNImageRequestHandler(cgImage: image, options: [:]).perform([request])
+            dlog("SCREEN: text reader ready in \(Int(Date().timeIntervalSince(started) * 1000))ms", tag: "SCREEN")
+        }
+    }
+
+    private static let warmed = OnceFlag()
+
+    /// A few dark bars on white, the shape of a line of text: enough for the recognizer to load and run.
+    static func warmUpImage() -> CGImage? {
+        let w = 320, h = 48
+        guard let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0,
+                                  space: CGColorSpaceCreateDeviceRGB(),
+                                  bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return nil }
+        ctx.setFillColor(red: 1, green: 1, blue: 1, alpha: 1)
+        ctx.fill(CGRect(x: 0, y: 0, width: w, height: h))
+        ctx.setFillColor(red: 0, green: 0, blue: 0, alpha: 1)
+        for i in 0..<12 { ctx.fill(CGRect(x: 12 + i * 24, y: 16, width: 14 + (i % 3) * 3, height: 16)) }
+        return ctx.makeImage()
+    }
+
     /// The size a capture is scaled to before it is uploaded. The words read in place of a picture are read at
     /// this same size, so sending words instead never means reading a different picture. Nil for an empty image.
     /// Never upscales; a window is capped by its longest edge, a whole screen by both edges (the reasons are with
@@ -88,5 +120,16 @@ nonisolated enum ScreenOcr {
         ctx.interpolationQuality = .high
         ctx.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
         return ctx.makeImage() ?? image
+    }
+}
+
+/// A flag that is set once, safely from any thread.
+nonisolated final class OnceFlag: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value = false
+    /// Sets the flag and returns what it was.
+    func swap(_ newValue: Bool) -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        let old = value; value = newValue; return old
     }
 }

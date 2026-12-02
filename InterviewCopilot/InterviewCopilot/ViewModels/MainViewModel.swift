@@ -1813,6 +1813,7 @@ class MainViewModel {
         refreshHotkeyGate()
         updateMicUI()
         dlog("INTERVIEW: started (\(autoModeEnabled ? "Auto" : "Manual"), microphone and computer sound)", tag: "FLOW")
+        ScreenOcr.warmUp()   // the first screen read of the interview does not wait for the text reader to load
         diaryTurnPause = false
         ActivityLog.record("interview_started", ["mode": autoModeEnabled ? "auto" : "manual"])
         if phoneOnly {
