@@ -44,7 +44,8 @@ enum InstantReplies {
         + #"(?:can|could|are) you (?:able to )?(?:see|view) my screen|"#
         + #"is my screen (?:visible|showing|shared|coming through)|"#
         + #"(?:i think )?you(?:'re| are) (?:on mute|muted|breaking up|frozen|cutting out|not audible)|"#
-        + #"is this (?:working|on)|testing(?: one two)?"#
+        // A bare "testing" is not a call check: "And testing?" is a follow-up question (review 2026-12-02).
+        + #"is this (?:working|on)|testing(?:[\s,]+testing)+|testing[\s,]+one[\s,]+two(?:[\s,]+three)?|mic(?:rophone)? (?:check|test)"#
         + #")(?:[\s,]+(?:now|okay|ok|clearly|properly|well|fine|alright|all right|sir|madam|ma'am|guys|everyone))*[\s,.!?]*$"#
 
     /// Checking the call works: "Can you hear me?", "Am I audible?", "Can you see my screen?", "You're on mute". Not an
@@ -112,7 +113,13 @@ enum InstantReplies {
     private static let holdTurn =
         #"^(?:(?:okay|ok|alright|sure|so|yeah|right|sorry)[,.!]?\s+)*(?:"#
         + #"(?:give me|just|wait|one|hold on)\s*(?:a|one)?\s*(?:moment|second|sec|minute|min)|hold on|bear with me|"#
-        + #"let me (?:quickly |just )?(?:check|look|see|pull|find|share|open|get|note|write)\b(?:[^?.!]{0,40})|"#
+        // Only "let me" + a look-something-up verb and an object, never an action asked of the candidate: "Let me get a sense
+        // of your background" and "Let me see you reverse a linked list" are prompts, not holds (review 2026-12-02; Windows
+        // PromptBuilder.cs:497 has the wider rule).
+        + #"let me (?:quickly |just )?(?:see|think|check|look|pull|find|share|open|note|write)(?: (?:up|at|into|over|down|through))?"#
+        + #"(?: (?:something|that|this|it|them|my notes|the notes|some notes|my screen|the screen|the doc|the document|the code|"#
+        + #"the details|your resume|your cv|your profile|the time|my calendar|the job description|the jd|one thing|a few things)"#
+        + #"(?: (?:up|down|out|over|real quick|quickly))?)?|"#
         + #"(?:i'm|im|i am) (?:just )?(?:taking|making|writing) (?:a few |some )?notes)"#
         + #"(?:\s+(?:please|quickly|here|there|now|real quick|a second|a moment))?[,.!]*$"#
 

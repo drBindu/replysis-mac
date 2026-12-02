@@ -586,8 +586,16 @@ class PromptBuilder {
         // is a confirmation ("Yes, that's it, exactly"), so it counts only with "from my side/end".
         if let done = t.rxMatch(mySideDone) {
             let after = ns.substring(from: done.end)
-            let movesOn = ["?", "now", "next", "move on", "let's", "lets", "coding", "tell me", "can you", "could you", "so ", "but "]
-            if !movesOn.contains(where: { after.contains($0) }) && !requestFollows(t, after: done.end) { return true }
+            let said = ns.substring(with: NSRange(location: done.start, length: done.end - done.start))
+            // A bare "that's all" is a sign-off only at the end of the turn ("That's all good. Give me an example of a conflict"
+            // was answered with the goodbye mid-interview; review 2026-12-02). With "from my side" it may be followed by thanks.
+            let bare = !said.contains(" my ") && !said.contains("questions") && !said.contains("i had") && !said.contains("i have")
+                && !said.contains("done for")
+            let leftover = after.rxReplace(#"\b(?:i had|i have|that i had|thank you|thanks|so much|very much|for (?:your|the) time|for today|for now|sir|madam|ma'am|guys|everyone|okay|ok)\b"#, "")
+                .trimmingCharacters(in: CharacterSet.alphanumerics.inverted)
+            // Whole words, so "know" is not "now" (review 2026-12-02).
+            let movesOn = after.contains("?") || after.rxHas(#"\b(?:now|next|move on|let'?s|coding|tell me|give me|share|talk about|walk me|can you|could you|so(?! much)|but)\b"#)
+            if !(bare && !leftover.isEmpty) && !movesOn && !requestFollows(t, after: done.end) { return true }
         }
 
         let thanksAt = max(ns.range(of: "thank you", options: .backwards).location == NSNotFound ? -1 : ns.range(of: "thank you", options: .backwards).location,
@@ -2260,6 +2268,8 @@ class PromptBuilder {
 
     // MARK: - Build Messages
 
+    static let promptHistoryTurns = 4
+
     func buildMessages(resumeFacts rawFacts: String, currentQuestion: String,
                        qTypeHint: QuestionType? = nil, drillDownHint: Bool? = nil) -> [[String: String]] {
         let resumeFacts = Self.truncate(rawFacts, 12_000)
@@ -2270,8 +2280,10 @@ class PromptBuilder {
         var messages: [[String: String]] = []
         messages.append(["role": "system", "content": buildSystemPrompt(resumeFacts: resumeFacts)])
 
-        // Only the most recent turns go to the model; the newest keeps its code, older ones are collapsed.
-        let recent = Array(history.suffix(12))
+        // Only the most recent turns go to the model; the newest keeps its code, older ones are collapsed. Four, as Windows
+        // (PromptBuilder.cs promptHistoryTurns): every turn is re-uploaded and re-read before the first word, and Windows
+        // measured 0.25 s to the first word at 400 bytes against 0.50 s at 6.4 KB. The Mac sent twelve.
+        let recent = Array(history.suffix(Self.promptHistoryTurns))
         for (i, turn) in recent.enumerated() {
             let answer = (i == recent.count - 1) ? turn.a : Self.collapseCodeBlocks(turn.a)
             messages.append(["role": "user", "content": turn.q])

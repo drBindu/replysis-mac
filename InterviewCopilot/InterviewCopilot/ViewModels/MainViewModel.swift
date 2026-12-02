@@ -1420,7 +1420,8 @@ class MainViewModel {
         let lowBanner = (session.creditsKnown && !session.isUnlimited && PlanFacts.isLow(session.credits) && !PlanFacts.isEmpty(session.credits))
             ? PlanFacts.lowWarning(credits: session.credits, freeTrial: onFreeTrial) + "\n\n" : ""
 
-        aiAnswer = "Q: \(q)\n\n\(lowBanner)"
+        // Reading an older answer is not interrupted: the new one starts underneath, one ⌃⌥→ away (as it streams and finishes).
+        if historyIndex != nil { liveAnswer = "Q: \(q)\n\n\(lowBanner)"; liveTranscript = q } else { aiAnswer = "Q: \(q)\n\n\(lowBanner)" }
         var accumulated = ""
         var tokenCount = 0
         resumeLocked = true
@@ -3651,6 +3652,9 @@ class MainViewModel {
         // Answered here without a request, or from the screen: nothing to ask early.
         let builder = PromptBuilder.shared
         if builder.isGreeting(q) || builder.isSmallTalk(q) || builder.closingResponse(to: q) != nil { return }
+        // Turns answered here, never by the model: a hold or acknowledgement, a call check, a sign-off (Windows MaybeAskEarly
+        // skips TryGetHoldResponse too). Asked early they spent one of the 6 early asks a minute and a server answer slot.
+        if InstantReplies.holdResponse(q) != nil || InstantReplies.isWholeCallCheck(q) || PromptBuilder.isInterviewEndStatement(q) { return }
         if isWatchMode, PromptBuilder.refersToScreen(q)
             || (lastAnswerUsedScreen && screenFollowUpBudget > 0 && !PromptBuilder.isPersonalQuestion(q)) { return }
         // An early request is charged up front and refunded if unused. With the last couple of answers left an unused one

@@ -86,7 +86,7 @@ check(PromptBuilder.stripMarkdownPreservingCode("**Summary**") == "Summary", "pr
 for i in 0..<85 { builder.addToHistory(question: "Question \(i)", answer: "Answer \(i)") }
 check(builder.history.count == 80, "history memory bounded")
 let messages = builder.buildMessages(resumeFacts: "Synthetic candidate. Five years of Swift.", currentQuestion: "What is an actor?")
-check(messages.count == 26, "only twelve prior turns sent to model")
+check(messages.count == 2 + 2 * PromptBuilder.promptHistoryTurns, "only four prior turns sent to model, as Windows")
 check(messages.last?["content"]?.contains("QUESTION: What is an actor?") == true, "latest question reaches prompt")
 check(messages.first?["content"]?.contains("Synthetic candidate") == true, "resume reaches prompt")
 builder.clearHistory()
@@ -1590,5 +1590,20 @@ runWindowsInterviewTurnTests()
 runWindowsRoutingSweep()
 runWindowsAnswerExtras(sourceRoot: URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().path)
 
+// ── Review fixes 2026-12-02 ────────────────────────────────────────────────────────────────────────────────────────────
+for prompt in ["Let me get a sense of your background.", "Let me see you reverse a linked list.", "Let me see how you would design a cache."] {
+    check(InstantReplies.holdResponse(prompt) == nil, "a prompt to the candidate is not a hold: \(prompt)")
+}
+for hold in ["Let me check something.", "Let me share my screen.", "Let me pull up your resume.", "Let me see.", "Let me just note that down."] {
+    check(InstantReplies.holdResponse(hold) != nil, "a real hold still gets the instant reply: \(hold)")
+}
+check(!InstantReplies.isWholeCallCheck("And testing?") && !InstantReplies.isWholeCallCheck("Testing?"), "a bare testing is a question, not a call check")
+check(InstantReplies.isWholeCallCheck("Testing, testing.") && InstantReplies.isWholeCallCheck("Testing one two."), "testing testing is still a call check")
+check(!PromptBuilder.isInterviewEndStatement("That's all good. Give me an example of a conflict you handled."), "a bare that's all mid-turn is not the sign-off")
+check(!PromptBuilder.isInterviewEndStatement("That's all I know about Kafka, honestly."), "that's all followed by more talk is not the sign-off")
+check(PromptBuilder.isInterviewEndStatement("That's all, thank you.") && PromptBuilder.isInterviewEndStatement("That's all from my side, thanks so much."), "a real sign-off still ends it")
+check(PromptBuilder.promptHistoryTurns == 4, "four turns of history in the prompt, as Windows")
+
 print("RESULT: \(passed) passed, \(failed) failed")
 exit(failed == 0 ? 0 : 1)
+
