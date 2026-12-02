@@ -144,3 +144,18 @@ grep -q 'ClientErrorReporter.resetHeardCounts()' "$SRC/SpeechmaticsEngine.swift"
 grep -q 'AnswerLayout.listBullets(prose)' "$VM" || { echo "BULLET CHECK FAILED: spoken list lines can show dashes"; exit 1; }
 echo "CALL CHECK: call checks never answered, holds and pleasantries answered at once, unclear speech and heard counts reported"
 grep -q "let namesTheScreen = PromptBuilder.refersToScreen(q) \&\& !answeredHere" "$VM" || { echo "CALL CHECK FAILED: a call check or hold can read the screen"; exit 1; }
+# Hold-and-go (Windows MAC_CATCHUP 2026-11-29): asked early only after the warm-up ping says the server holds, never for guests,
+# the early request carries X-Answer-Hold, the answer says go at /ask/go, and the diary says whether the early request was used.
+NC="$SRC/NetworkClient.swift"
+grep -q 'value(forHTTPHeaderField: "X-Answer-Hold") != nil' "$NC" && grep -q 'forHTTPHeaderField: "X-Answer-Hold")' "$NC" && grep -q '/api/v1/interview/ask/go' "$NC" \
+  && grep -q 'guard net.serverHoldsAnswers, session.isLoggedIn, !session.isGuestSession' "$VM" \
+  && grep -q '"early": usedEarly' "$VM" && grep -q 'options: \[.sortedKeys\]' "$NC" \
+  || { echo "HOLD CHECK FAILED: early asks are not gated on the server's X-Answer-Hold, or go or the diary prop is missing"; exit 1; }
+echo "HOLD CHECK: asks early only for a server that holds, signed in only; go at /ask/go; answer_shown early=true/false"
+
+# The interviewer is heard whichever output the meeting plays on (Windows overnight round 4, 2026-11-29, where loopback heard only the
+# default output). The Mac's tap is a global process tap: every app's sound, whatever device it plays to; the default output is only the
+# aggregate's clock. It must never be narrowed to one device (tapDesc.deviceUID) or to some processes.
+grep -q 'CATapDescription(monoGlobalTapButExcludeProcesses: \[\])' "$SRC/SystemAudioTapper.swift" && ! grep -qE 'deviceUID *=|MixdownOfProcesses|andDeviceUID' "$SRC/SystemAudioTapper.swift" \
+  || { echo "MEETING AUDIO CHECK FAILED: the tap no longer hears every app on every output"; exit 1; }
+echo "MEETING AUDIO CHECK: a global tap hears every app on every output device"
