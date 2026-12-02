@@ -163,3 +163,11 @@ echo "MEETING AUDIO CHECK: a global tap hears every app on every output device"
 VM="$ROOT/InterviewCopilot/InterviewCopilot/ViewModels/MainViewModel.swift"
 if grep -nE 'self\.answerEpoch == epoch' "$VM" >/dev/null; then echo "HISTORY CHECK FAILED: an answer stream still checks answerEpoch, so browsing drops it"; exit 1; fi
 echo "HISTORY CHECK: browsing older answers never drops one coming in"
+
+# A dead engine is restarted WITH the computer's sound; only a tap that will not start falls back to the microphone for the
+# session (review 2026-12-02: any exit latched sysAudioCrashed and the interviewer went unheard). And the tap's read handle is closed.
+SE="$ROOT/InterviewCopilot/InterviewCopilot/Models/SpeechmaticsEngine.swift"
+[ "$(grep -c 'sysAudioCrashed = true' "$SE")" = "1" ] && grep -B4 'sysAudioCrashed = true' "$SE" | grep -q 'else {' \
+  || { echo "TAP LATCH CHECK FAILED: something other than a failed tap start turns the computer's sound off"; exit 1; }
+grep -q 'close(probe)   //' "$ROOT/InterviewCopilot/InterviewCopilot/Models/SystemAudioTapper.swift" || { echo "TAP LATCH CHECK FAILED: the probe handle leaks"; exit 1; }
+echo "TAP LATCH CHECK: a dead engine keeps the computer's sound; the probe handle is closed"

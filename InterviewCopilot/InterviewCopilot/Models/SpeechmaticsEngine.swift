@@ -407,6 +407,9 @@ class SpeechmaticsEngine {
                 dlog("  Audio mode: \(micGranted ? "BOTH (mic + system tap; mic records only while listening)" : "SYSTEM only (mic not granted yet)")", tag: "SM")
                 startedSysTap = true
             } else {
+                // Only a tap that will not start says the computer's sound is unavailable for this session (a denied permission
+                // must not loop a dialog on every restart). A dead engine is not that: see checkEngine.
+                sysAudioCrashed = true
                 dlog("  in-app tap failed to start → mic-only fallback", tag: "SM")
             }
         }
@@ -1079,9 +1082,10 @@ class SpeechmaticsEngine {
         }
         // kill(pid, 0) == 0 → process still alive; non-zero (ESRCH) → it died, restart it.
         if enginePid <= 0 || kill(enginePid, 0) != 0 {
-            // Assume sys audio crashed (e.g. Screen Recording permission denied) and fall
-            // back to mic-only — prevents a permission-dialog loop every 3 seconds.
-            sysAudioCrashed = true
+            // The engine died: restart it WITH the computer's sound. This used to latch sysAudioCrashed on any exit, so an
+            // engine that exited once (AirPods connecting mid-interview, the new microphone not open yet) came back in mic
+            // mode for the rest of the session: the interviewer was never heard, or heard as the candidate and ignored
+            // (review 2026-12-02). A tap that really cannot start latches it where it fails (launch).
             let key = UserSession.shared.speechmaticsKey
             guard !key.isEmpty else {
                 statusText = "NO MIC"
