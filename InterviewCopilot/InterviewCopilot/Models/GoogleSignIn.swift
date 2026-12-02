@@ -28,6 +28,13 @@ class GoogleSignIn {
 
     private static var isSigningIn = false
 
+    // The person stopped waiting for the browser (closed the tab, changed their mind). The wait used to hold the whole sign-in
+    // page, email included, for its full 5 minutes (review 2026-12-02); Cancel ends it within a quarter of a second.
+    private static let cancelLock = NSLock()
+    nonisolated(unsafe) private static var cancelRequested = false
+    static func cancel() { cancelLock.lock(); cancelRequested = true; cancelLock.unlock() }
+    private static func wasCancelled() -> Bool { cancelLock.lock(); defer { cancelLock.unlock() }; return cancelRequested }
+
     static func signIn() async -> Result {
         guard !isSigningIn else {
             dlog("Google Sign In: already in progress — ignoring duplicate call", tag: "GOOGLE")
@@ -35,6 +42,7 @@ class GoogleSignIn {
         }
         isSigningIn = true
         defer { isSigningIn = false }
+        cancelLock.lock(); cancelRequested = false; cancelLock.unlock()
         dlog("Google Sign In: starting loopback flow", tag: "GOOGLE")
 
         guard let (serverFd, port) = bindListenSocket() else {
@@ -67,6 +75,7 @@ class GoogleSignIn {
         NSWorkspace.shared.open(authURL)
 
         guard let cb = await waitForCallback(serverFd: serverFd, expectedState: state) else {
+            if wasCancelled() { return .failure(SignInMessages.googleCancelled) }
             return .failure("Google sign-in was not finished in the browser. Please try again.")
         }
         guard cb.stateValid else { return .failure("Security check failed. Please try again.") }
@@ -120,7 +129,7 @@ class GoogleSignIn {
             DispatchQueue.global(qos: .userInitiated).async {
                 continuation.resume(returning: OAuthLoopback.waitForCallback(
                     serverFd: serverFd, expectedState: expectedState, timeout: 300,   // 5 min, as Windows (2026-10-22): 2 min cut people off mid sign-in
-                    successHTML: successHTML, failHTML: failHTML))
+                    successHTML: successHTML, failHTML: failHTML, isCancelled: wasCancelled))
             }
         }
     }

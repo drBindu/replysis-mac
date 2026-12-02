@@ -182,3 +182,5 @@ grep -A12 'func clear() {' "$SRC/UserSession.swift" | grep -q 'forgetRefusal()' 
 echo "SIGN OUT CHECK: a refusal never outlives the account it was for"
 grep -B4 'engine.stop(); session.clear(); setLoggedOutUI()' "$VM" | grep -q 'flushListeningMeterOnExit(synchronously: true)' || { echo "SIGN OUT CHECK FAILED: listening minutes are dropped at sign out"; exit 1; }
 echo "SIGN OUT CHECK: listening minutes are reported before the sign-in is cleared"
+grep -A3 'if self.permissionRelaunchPending, self.appStep != .interview' "$VM" | grep -q 'MainViewModel.relaunchApp()' || { echo "RELAUNCH CHECK FAILED: a permission grant can relaunch the app mid-interview"; exit 1; }
+echo "RELAUNCH CHECK: a permission grant relaunches only outside an interview"

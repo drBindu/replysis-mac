@@ -9,6 +9,7 @@ struct LoginView: View {
     @State private var fullName    = ""
     @State private var isCreatingAccount = false   // false = Sign In form, true = Create Account form
     @State private var isLoading   = false
+    @State private var googlePending = false
     @State private var errorMsg    = ""
     @State private var successMsg  = ""
     /// Whether the sign-in window has gone. A reference, so a sign-in still running when the window closes can read it.
@@ -339,7 +340,16 @@ struct LoginView: View {
                     }
                     .buttonStyle(LoginSecondaryButtonStyle())
                     .disabled(isLoading)
-                    .padding(.bottom, 16)
+                    .padding(.bottom, googlePending ? 6 : 16)
+
+                    if googlePending {
+                        // Waiting for the browser: a way out, so a closed tab never locks this page.
+                        Button("Cancel Google sign-in") { GoogleSignIn.cancel() }
+                            .buttonStyle(.plain)
+                            .font(.system(size: 11.5, weight: .medium)).foregroundColor(Palette.muted)
+                            .padding(.bottom, 12)
+                            .accessibilityLabel("Cancel Google sign-in")
+                    }
 
                     HStack(spacing: 4) {
                         Spacer()
@@ -458,11 +468,13 @@ struct LoginView: View {
         // the loopback server socket for up to 2 minutes per extra tap.
         guard !isLoading else { return }
         isLoading = true
+        googlePending = true
         errorMsg = ""
         let life = self.life
         Task {
             let result = await GoogleSignIn.signIn()
             isLoading = false
+            googlePending = false
             if result.success {
                 UserSession.shared.idToken      = result.idToken
                 UserSession.shared.refreshToken = result.refreshToken

@@ -816,6 +816,13 @@ class MainViewModel {
         let newlyGranted = (!prevAX && self.permAccessibility) || (!prevScreenRec && self.permScreenRecording)
         if newlyGranted {
             dlog("Accessibility=\(self.permAccessibility) ScreenRecording=\(self.permScreenRecording) newly granted — relaunching so both take effect", tag: "PERM")
+            self.permissionRelaunchPending = true
+        }
+        // Never in the middle of an interview: the relaunch quit the app while it was listening or writing an answer, even after
+        // "Keep running" on the close question (its forced exit ran anyway), dropping the unbilled minutes and the engine's
+        // goodbye (review 2026-12-02). It waits for the Setup page.
+        if self.permissionRelaunchPending, self.appStep != .interview, !self.isProcessing, !self.isScreenAnalyzing {
+            self.permissionRelaunchPending = false
             MainViewModel.relaunchApp()
         }
         // Safety net for the global-Space gate: re-sync it every second for the
@@ -883,6 +890,9 @@ class MainViewModel {
     /// icon again) — the single-instance guard in InterviewCopilotApp.swift checks this so
     /// it doesn't mistake this deliberate handoff for a duplicate and kill the new instance.
     static let relaunchEnvKey = "INTERVIEWCOPILOT_RELAUNCHING"
+
+    /// A permission was granted that needs a relaunch; done once the interview is over (see the permission poll).
+    private var permissionRelaunchPending = false
 
     static func relaunchApp() {
         guard !isRelaunching else { return }
