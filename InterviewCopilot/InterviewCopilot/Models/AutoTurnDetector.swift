@@ -225,7 +225,11 @@ struct AutoTurnDetector {
     static func stripLeadingPleasantries(_ text: String) -> String {
         let withoutTakeBacks = strippingTakeBacks(text)
         if withoutTakeBacks != text { return stripLeadingPleasantries(withoutTakeBacks) }
-        return stripGreetings(text)
+        let greeted = stripGreetings(text)
+        // "Can you hear me? Great. Tell me about yourself.": the call check and the acknowledgement in front go too, so the
+        // question is what is judged (Windows AutoTurnRules.DropLeadingAcknowledgements, 2026-11-29).
+        let dropped = InstantReplies.dropLeadingAcknowledgements(greeted)
+        return dropped != greeted && dropped.split(separator: " ").count >= 2 ? dropped : greeted
     }
 
     /// Taking back what was said just before the question ("Actually, wait. Skip that. What is

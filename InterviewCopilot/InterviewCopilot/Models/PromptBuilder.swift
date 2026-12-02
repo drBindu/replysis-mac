@@ -406,6 +406,8 @@ class PromptBuilder {
             "what's going on", "whats going on", "how's life", "hows life", "how's everything going",
             "good to see you", "nice to see you", "great to see you",
             "hope you're doing well", "hope you are doing well",
+            // "well" is a trailing word below, so the phrase is also tried without it (Windows round 25 test).
+            "hope you're doing", "hope you are doing",
         ]
         // A speech recogniser may write the curly apostrophe; the phrases above use the straight one.
         var words = q.lowercased().replacingOccurrences(of: "\u{2019}", with: "'")
@@ -607,6 +609,9 @@ class PromptBuilder {
             let after = t.index(t.startIndex, offsetBy: strongEnd)
             if !t[after...].contains("?") { return true }
         }
+
+        // "That's all from my side." came back empty from the model (Windows round 23). See InstantReplies.mySideDoneEnd.
+        if let end = InstantReplies.mySideDoneEnd(t), !requestFollows(t, after: end) { return true }
 
         // Judged from the LAST thank-you onward, so a recap of earlier questions before the
         // thank-you still reads as a goodbye.

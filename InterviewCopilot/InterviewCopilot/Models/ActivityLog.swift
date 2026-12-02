@@ -34,7 +34,16 @@ nonisolated enum ActivityLog {
     /// At sign out, how long the last send of that account may take before its leftovers are dropped.
     static let signOutWaitSeconds: TimeInterval = 5
     /// Events a flapping connection could repeat without end: each is recorded at most once a minute (Windows 2026-11-16).
-    static let onceAMinute: Set<String> = ["speech_dropped", "speech_reconnected"]
+    /// turn_ignored why=unclear (the engine dropped unclear microphone speech) has a minute of its own, keyed by its why, so
+    /// the other turn_ignored reasons are never held back by it (Windows 2026-11-29 TrackThrottled "unclear").
+    static let onceAMinute: Set<String> = ["speech_dropped", "speech_reconnected", "turn_ignored:unclear"]
+
+    /// The name an event is limited under, or nil when it is never limited.
+    static func throttleKey(_ event: String, _ props: [String: Any]) -> String? {
+        if onceAMinute.contains(event) { return event }
+        if let why = props["why"] as? String, onceAMinute.contains(event + ":" + why) { return event + ":" + why }
+        return nil
+    }
     /// The internal order number each queued event carries on disk. Never sent.
     static let seqKey = "_n"
 

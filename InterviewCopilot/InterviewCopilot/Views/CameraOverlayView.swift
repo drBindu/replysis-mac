@@ -255,7 +255,7 @@ struct AnswerOverlayView: View {
     // ── Interviewer transcript (when listening / captured) ──
     private var transcriptRow: some View {
         HStack(alignment: .top, spacing: 9) {
-            Text("THEM")
+            Text("Them")
                 .font(.system(size: 8, weight: .bold))
                 .foregroundColor(Color(hex: "#38bdf8"))
                 .padding(.horizontal, 6).padding(.vertical, 3)

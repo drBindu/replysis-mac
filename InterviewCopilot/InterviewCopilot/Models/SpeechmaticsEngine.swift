@@ -191,6 +191,7 @@ class SpeechmaticsEngine {
 
     func start(smKey: String) {
         startedAt = Date()
+        ClientErrorReporter.resetHeardCounts()   // a problem report counts what THIS engine heard (Windows overnight round 8)
         // The gate lives HERE because six places in MainViewModel call start() directly and
         // none of them consult engineCancelled. After a concurrency refusal each of those
         // paths spawned another engine, and every engine opened another session against an
@@ -719,6 +720,11 @@ class SpeechmaticsEngine {
             for part in line.split(separator: "\n") where part.hasPrefix(">>> SOURCE ") {
                 let who = part.dropFirst(">>> SOURCE ".count).trimmingCharacters(in: .whitespaces)
                 Task { @MainActor [weak self] in self?.onTurnSource?(who) }
+            }
+            // Unclear speech near the microphone the shared engine took off the screen (room voices, another language): for
+            // the admin page, once a minute at most (Windows 2026-11-29 "admin page reports for the new features").
+            if line.contains(">>> TURN DROPPED") {
+                ActivityLog.record("turn_ignored", ["why": "unclear"])
             }
             if line.contains("audio upload stalled") {
                 Task { @MainActor [weak self] in self?.onUploadStalled?() }
