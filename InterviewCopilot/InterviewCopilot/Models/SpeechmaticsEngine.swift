@@ -151,6 +151,12 @@ class SpeechmaticsEngine {
     // (missing/corrupt binary, spawn failure). Bounded so a permanently broken install
     // shows an honest error instead of retrying every 3 seconds forever.
     private var consecutiveSpawnFailures = 0
+    // An engine that exits within seconds of starting (microphone busy or still switching, a refused device) was relaunched at
+    // once, forever: a process launch and a "Connecting" that never ended, several times a second (review 2026-12-02). Each such
+    // quick exit doubles the wait before the next start, up to 30 s; an engine that lived longer resets it.
+    private var engineLaunchedAt = Date.distantPast
+    private var quickExits = 0
+    private var restartNotBefore = Date.distantPast
 
     let appDataFolder: URL = {
         let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
@@ -535,6 +541,7 @@ class SpeechmaticsEngine {
             return
         }
         consecutiveSpawnFailures = 0
+        engineLaunchedAt = Date()
         enginePid = pid
         isRunning = true
         statusText = "READY"
@@ -615,6 +622,11 @@ class SpeechmaticsEngine {
             // BUG-6 FIX: call checkEngine() immediately rather than waiting up to 3s
             // for the monitor timer — eliminates the dead-transcription window after a crash.
             Task { @MainActor [weak self] in
+                if let self {
+                    let wait = EngineRestartPolicy.waitAfterExit(livedSeconds: Date().timeIntervalSince(self.engineLaunchedAt), quickExits: &self.quickExits)
+                    self.restartNotBefore = Date().addingTimeInterval(wait)
+                    if wait > 0 { dlog("SM: the engine exited \(self.quickExits) times right after starting; next start in \(Int(wait)) s", tag: "SM") }
+                }
                 self?.isRunning = false
                 // The process is gone, so nothing is transcribing regardless of what the
                 // last STATUS line said. Without this the flag stayed true through every
@@ -1082,6 +1094,8 @@ class SpeechmaticsEngine {
         }
         // kill(pid, 0) == 0 → process still alive; non-zero (ESRCH) → it died, restart it.
         if enginePid <= 0 || kill(enginePid, 0) != 0 {
+            // Backing off after quick exits: the monitor (every 3 s) and the exit watcher both land here.
+            guard Date() >= restartNotBefore else { return }
             // The engine died: restart it WITH the computer's sound. This used to latch sysAudioCrashed on any exit, so an
             // engine that exited once (AirPods connecting mid-interview, the new microphone not open yet) came back in mic
             // mode for the rest of the session: the interviewer was never heard, or heard as the candidate and ignored

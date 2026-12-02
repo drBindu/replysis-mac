@@ -1604,6 +1604,11 @@ check(!PromptBuilder.isInterviewEndStatement("That's all I know about Kafka, hon
 check(PromptBuilder.isInterviewEndStatement("That's all, thank you.") && PromptBuilder.isInterviewEndStatement("That's all from my side, thanks so much."), "a real sign-off still ends it")
 check(PromptBuilder.promptHistoryTurns == 4, "four turns of history in the prompt, as Windows")
 
+// An engine that dies at start is not relaunched at once forever (review 2026-12-02).
+var quick = 0
+let waits = (0..<7).map { _ in EngineRestartPolicy.waitAfterExit(livedSeconds: 0.5, quickExits: &quick) }
+check(waits == [1, 2, 4, 8, 16, 30, 30], "engine restart: quick exits wait 1, 2, 4 ... 30 s (got \(waits))")
+check(EngineRestartPolicy.waitAfterExit(livedSeconds: 120, quickExits: &quick) == 0 && quick == 0, "engine restart: an engine that ran restarts at once and resets the wait")
 print("RESULT: \(passed) passed, \(failed) failed")
 exit(failed == 0 ? 0 : 1)
 
