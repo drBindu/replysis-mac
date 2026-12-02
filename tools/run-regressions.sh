@@ -184,3 +184,5 @@ grep -B4 'engine.stop(); session.clear(); setLoggedOutUI()' "$VM" | grep -q 'flu
 echo "SIGN OUT CHECK: listening minutes are reported before the sign-in is cleared"
 grep -A3 'if self.permissionRelaunchPending, self.appStep != .interview' "$VM" | grep -q 'MainViewModel.relaunchApp()' || { echo "RELAUNCH CHECK FAILED: a permission grant can relaunch the app mid-interview"; exit 1; }
 echo "RELAUNCH CHECK: a permission grant relaunches only outside an interview"
+grep -q 'if via != "phone" {' "$VM" && grep -q 'setListeningMode(.auto, via: "phone")' "$VM" || { echo "PHONE CHECK FAILED: hiding for phone only cancels the answer being written"; exit 1; }
+echo "PHONE CHECK: hiding for phone only keeps the answer being written"

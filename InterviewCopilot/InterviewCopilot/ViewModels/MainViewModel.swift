@@ -6136,10 +6136,14 @@ class MainViewModel {
         // mode that had correctly stayed silent look like it had answered wrongly — the
         // user reads a stale reply and blames the new mode for it. Also drops any
         // half-heard transcript, which belongs to the old capture source.
-        answerEpoch += 1
-        isProcessing = false
-        showThinking = false
-        aiAnswer = ""
+        // Hiding for phone only switches to Auto by itself, not by the person's choice: the answer being written (already
+        // paid for, and on its way to the phone) carries on (review 2026-12-02: ⌃⌥H in Manual cancelled it mid-stream).
+        if via != "phone" {
+            answerEpoch += 1
+            isProcessing = false
+            showThinking = false
+            aiAnswer = ""
+        }
         transcript = ""
         resetAutoTurnState()
         // Picking a mode IS the deliberate "start listening" action, so it clears the idle

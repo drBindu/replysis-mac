@@ -11,6 +11,7 @@ struct StoryBankView: View {
     @State private var selectedID: String?
     @State private var loaded = StoryBank.isLoaded
     @State private var changed = false
+    @State private var importNote = ""
 
     private var selectedIndex: Int? { stories.firstIndex { $0.id == selectedID } }
 
@@ -39,6 +40,9 @@ struct StoryBankView: View {
                             Button("New") { addStory() }.disabled(stories.count >= StoryBank.maxStories)
                             Button("Import") { importFile() }
                             Button("Delete") { deleteSelected() }.disabled(selectedIndex == nil)
+                        }
+                        if !importNote.isEmpty {
+                            Text(importNote).font(.system(size: 11)).foregroundColor(.secondary).fixedSize(horizontal: false, vertical: true)
                         }
                     }
                     if let i = selectedIndex {
@@ -89,7 +93,14 @@ struct StoryBankView: View {
               let text = try? String(contentsOf: url, encoding: .utf8) else { return }
         let found = StoryBank.splitImported(text)
         guard !found.isEmpty else { return }
-        stories = Array((found + stories).prefix(StoryBank.maxStories))
+        // Only as many as there is room for: the oldest saved stories were silently dropped to make space (review 2026-12-02).
+        let room = max(0, StoryBank.maxStories - stories.count)
+        let taken = Array(found.prefix(room))
+        importNote = taken.count < found.count
+            ? "Added \(taken.count) of \(found.count) stories. Up to \(StoryBank.maxStories) can be kept, so delete some to add the rest."
+            : ""
+        guard !taken.isEmpty else { return }
+        stories = taken + stories
         selectedID = stories.first?.id; changed = true
     }
 

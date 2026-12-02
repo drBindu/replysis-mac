@@ -115,7 +115,11 @@ struct AnswerOverlayView: View {
                     guard let window = AnswerOverlayWindow.shared else { return }
                     if dragOrigin == nil { dragOrigin = window.frame.origin }
                     guard let origin = dragOrigin else { return }
-                    let screen = window.screen?.visibleFrame ?? NSScreen.main?.visibleFrame ?? window.frame
+                    // The screen under the pointer, so the bar can be dragged onto another display; it used to be held on the
+                    // one it started on (review 2026-12-02).
+                    let pointer = NSEvent.mouseLocation
+                    let screen = NSScreen.screens.first(where: { $0.frame.contains(pointer) })?.visibleFrame
+                        ?? window.screen?.visibleFrame ?? NSScreen.main?.visibleFrame ?? window.frame
                     let x = max(screen.minX, min(origin.x + value.translation.width, screen.maxX - window.frame.width))
                     let y = max(screen.minY, min(origin.y - value.translation.height, screen.maxY - window.frame.height))
                     window.setFrameOrigin(CGPoint(x: x, y: y))
