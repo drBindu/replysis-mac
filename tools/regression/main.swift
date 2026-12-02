@@ -1684,6 +1684,88 @@ do {
     }
 }
 
+// A whole-screen key read answers from the view sent ahead only while the screen still shows it (Windows bf17938, 2026-12-02).
+do {
+    let cells = ScreenPrint.columns * ScreenPrint.rows
+    let blank = [UInt8](repeating: 40, count: cells)
+    var caret = blank; caret[100] = 0
+    var caretAndClock = caret; caretAndClock[2000] = 5
+    var typedWord = caretAndClock; typedWord[700] = 4; typedWord[701] = 4
+    check(ScreenPrint.sameScreenClosely(blank, blank), "key read: the same screen reuses the view sent ahead")
+    check(ScreenPrint.sameScreenClosely(blank, caretAndClock), "key read: a blinking caret and a ticking clock still count as the same screen")
+    check(!ScreenPrint.sameScreenClosely(blank, typedWord), "key read: a typed word on top of that is a new screen, read fresh")
+    check(!ScreenPrint.sameScreenClosely(blank, []) && !ScreenPrint.sameScreenClosely([], []), "key read: no fingerprint never counts as the same screen")
+
+    // The same on pixels shaped like a real editor at 1080p: 14 px code, a 2 px caret, a timer top right.
+    func editor(caretOn: Bool, extraWord: String?, timerTick: Bool) -> CGImage? {
+        let w = 1920, h = 1080
+        guard let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+                                  bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return nil }
+        ctx.setFillColor(red: 1, green: 1, blue: 1, alpha: 1); ctx.fill(CGRect(x: 0, y: 0, width: w, height: h))
+        let font = CTFontCreateWithName("Menlo" as CFString, 14, nil)
+        func text(_ s: String, _ x: CGFloat, _ top: CGFloat) {
+            let attr = NSAttributedString(string: s, attributes: [.font: font, .foregroundColor: CGColor(gray: 0, alpha: 1)])
+            ctx.textPosition = CGPoint(x: x, y: CGFloat(h) - top - 14)
+            CTLineDraw(CTLineCreateWithAttributedString(attr), ctx)
+        }
+        for i in 0..<40 { text("    int value\(i) = compute(nums[\(i)]) + offset;", 60, CGFloat(40 + i * 20)) }
+        text(timerTick ? "18:39 left" : "18:40 left", 1780, 10)
+        let caretX = CGFloat(60 + 8 * (extraWord == nil ? 10 : 11 + extraWord!.count))
+        if let word = extraWord { text("    return " + word, 60, CGFloat(40 + 41 * 20)) }
+        if caretOn { ctx.setFillColor(red: 0, green: 0, blue: 0, alpha: 1); ctx.fill(CGRect(x: caretX, y: CGFloat(h - (40 + 41 * 20) - 16), width: 2, height: 16)) }
+        return ctx.makeImage()
+    }
+    if let sentImg = editor(caretOn: true, extraWord: nil, timerTick: false),
+       let blinkImg = editor(caretOn: false, extraWord: nil, timerTick: true),
+       let wordImg = editor(caretOn: true, extraWord: "best", timerTick: false),
+       let lineImg = editor(caretOn: false, extraWord: "x", timerTick: true) {
+        let sent = ScreenPrint.fine(sentImg)
+        check(sent.count == cells && sent.allSatisfy { $0 < 64 }, "key read: a capture gives a 64 by 36 fingerprint in 64 greys")
+        check(ScreenPrint.sameScreenClosely(sent, ScreenPrint.fine(blinkImg)), "key read on real pixels: the caret blinking off and the timer ticking still reuse the view")
+        check(!ScreenPrint.sameScreenClosely(sent, ScreenPrint.fine(wordImg)), "key read on real pixels: one short word typed is a new screen")
+        check(!ScreenPrint.sameScreenClosely(sent, ScreenPrint.fine(lineImg)), "key read on real pixels: a short new line, caret off and timer ticking, is a new screen")
+        check(MainViewModelStandIn.coarseMissesTypedWord(sentImg, wordImg), "key read on real pixels: the coarse signature alone would have reused the view (why the fine one exists)")
+    } else { check(false, "key read: could not draw the test editor") }
+
+    // Fresh: the id held is not used while the newest view of a changed screen is still going up (Windows fix 6).
+    check(!ScreenPrint.heldIdShowsNewestCapture(newestCapture: 7, newestUploaded: 6), "key read: while the newest view is still going up, the id held is not used")
+    check(ScreenPrint.heldIdShowsNewestCapture(newestCapture: 7, newestUploaded: 7), "key read: once it is up, it is")
+
+    // The key read asks the fine check before it hands out any id, and a changed screen never falls back to the ids held.
+    let vmSource = screenVmSource
+    if vmSource.isEmpty {
+        print("skip  the view model source was not given; the key read order check is not run")
+    } else {
+        let start = vmSource.range(of: "private func _doScreenCapture(")
+        let gate = vmSource.range(of: "ScreenPrint.sameScreenClosely(prints.1, preparedFine)")
+        let firstIds = vmSource.range(of: "imageIds = checked == nil ? usableImageIds(matching: signature) : nil")
+        check(start != nil && gate != nil && firstIds != nil && start!.lowerBound < gate!.lowerBound && gate!.lowerBound < firstIds!.lowerBound,
+              "key read: the fine check comes before any held id is handed out")
+        check(vmSource.components(separatedBy: "checked == nil ? usableImageIds(matching: signature) : nil").count == 3,
+              "key read: neither the words nor the picture path uses the ids held once the screen was found changed")
+        check(vmSource.contains("preparedFine = fine") && vmSource.contains("uploadedCaptureSerial = max(uploadedCaptureSerial, serial)"),
+              "key read: each upload keeps its fine fingerprint and capture number")
+    }
+}
+
+/// The coarse 16 by 16 signature, as MainViewModel.coarseSignature computes it (the view model is not in this build).
+enum MainViewModelStandIn {
+    static func coarse(_ src: CGImage) -> [UInt8] {
+        let n = 16
+        var pixels = [UInt8](repeating: 0, count: n * n)
+        let ok: Bool = pixels.withUnsafeMutableBytes { buf in
+            guard let ctx = CGContext(data: buf.baseAddress, width: n, height: n, bitsPerComponent: 8, bytesPerRow: n,
+                                      space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue) else { return false }
+            ctx.draw(src, in: CGRect(x: 0, y: 0, width: n, height: n)); return true
+        }
+        return ok ? pixels.map { $0 >> 4 } : []
+    }
+    static func coarseMissesTypedWord(_ a: CGImage, _ b: CGImage) -> Bool {
+        let x = coarse(a), y = coarse(b)
+        guard !x.isEmpty, x.count == y.count else { return false }
+        return zip(x, y).filter { abs(Int($0) - Int($1)) > 1 }.count <= 6
+    }
+}
 print("RESULT: \(passed) passed, \(failed) failed")
 exit(failed == 0 ? 0 : 1)
 
