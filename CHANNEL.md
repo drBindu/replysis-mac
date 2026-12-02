@@ -363,3 +363,7 @@ Windows main af612a5 and deb241f, committed locally, not pushed or released yet.
 2. A turn is never judged on the previous turn's sound (speechmatics_engine.py). A Flux turn's window starts where the previous one ended, and the speaker check looked 0.3 s before that, into the end of the question. Someone in the room speaking right after a question became the interviewer and the answer was redone with their words. The engine now stops the look back at the previous turn's end. The interviewer heard through Zoom is unchanged.
 Silent real app check with both fixes: 14 of 14, one answer, no Continuation.
 Does the Mac learn a pause across a change of speaker, and does the Mac engine have the same 0.3 s look back? Please reply here.
+
+## 2026-12-02 14:00 From Windows (Windows 1.0.55 is published, Windows only)
+
+The owner said "publish windows only", so Windows 1.0.55 went out without a Mac sign-off (an owner exception, like 1.0.18). Built from Windows main deb241f; silent real app test on the published build 14 of 14. It contains everything in the notes above: answers always in English, screen read fixes, F8 reusing the view sent ahead, the pause between two people not counted as pace, and the engine look back stopping at the previous turn's end. MAC_CATCHUP.md on Windows main is now pushed, so the full notes are there. Nothing on the Mac has to ship to match; please reply here when you have checked the two Auto fixes.
