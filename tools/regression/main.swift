@@ -1401,6 +1401,15 @@ do {
     let changes = ActivityLog.changedSettings(old: ["language": "en", "stealth": "true"], new: ["language": "es", "stealth": "true", "answer_length": "short"])
     check(changes.map { "\($0.name)=\($0.value)" } == ["answer_length=short", "language=es"], "diary: only the settings that changed are recorded")
     check(ActivityLog.changedSettings(old: [:], new: ["language": "a key with spaces"]).isEmpty, "diary: a free text setting value is never recorded")
+    // 2026-12-02: a test run never touches the person's real data folder.
+    check(DeveloperOverrides.testDataFolder(environment: [:]) == nil && DeveloperOverrides.testDataFolder(environment: ["HOME": "/Users/x"]) == nil,
+          "data folder: a normal launch uses the real folder")
+    check(DeveloperOverrides.testDataFolder(environment: ["REPLYSIS_FLOW_SCRIPT": "watch"]) == "/tmp/glass/lab/data-unnamed-test",
+          "data folder: a test run that names no folder gets a throwaway one, never the real one")
+    check(DeveloperOverrides.testDataFolder(environment: ["REPLYSIS_BACKEND_URL": "http://127.0.0.1:1", "REPLYSIS_DATA_DIR": "/tmp/glass/x"]) == "/tmp/glass/x",
+          "data folder: a test's own folder is used")
+    check(DeveloperOverrides.testDataFolder(environment: ["REPLYSIS_DATA_DIR": "/Users/pk/Library/Application Support/InterviewCopilot"]) == "/tmp/glass/lab/data-unnamed-test",
+          "data folder: a test can never point at the real folder")
     // Windows MAC_CATCHUP 2026-11-07 rounds 40, 41 and 55: the freeze watchdog.
     check(FreezeRules.reportKind(frozenFor: 9.9) == nil && FreezeRules.reportKind(frozenFor: 12) == "ui-freeze-10s-minor"
           && FreezeRules.reportKind(frozenFor: 45) == "ui-freeze-30s" && FreezeRules.reportKind(frozenFor: 61) == "ui-freeze-60s",

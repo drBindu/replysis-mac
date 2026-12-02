@@ -7,7 +7,7 @@ trap 'rm -rf "$BUILD"' EXIT
 xcrun swiftc -module-cache-path "$BUILD/cache" \
   "$SRC/AutoTurnDetector.swift" "$SRC/PromptBuilder.swift" "$SRC/PlanFacts.swift" "$SRC/ListeningProblems.swift" "$SRC/RecoveryPolicy.swift" "$SRC/Gzip.swift" "$SRC/TranscriptTyping.swift" "$SRC/VocabTerms.swift" "$SRC/AccountScope.swift" "$SRC/SessionInsights.swift" "$SRC/UplinkGovernor.swift" "$SRC/OcrLayout.swift" "$SRC/AnswerClosers.swift" "$SRC/AnswerLayout.swift" "$SRC/CaptureTarget.swift" "$SRC/Clipboard.swift" "$SRC/ScreenOcr.swift" "$SRC/OAuthLoopback.swift" "$SRC/ClosingMarker.swift" "$SRC/AppIdentity.swift" "$SRC/PresencePing.swift" "$SRC/ClientErrorReporter.swift" "$SRC/ScreeningOptions.swift" "$SRC/MinutesBalance.swift" \
   "$SRC/GlobalHotkey.swift" "$SRC/AppNotifications.swift" \
-  "$SRC/AudioInputRoute.swift" "$SRC/StealthSelfTestRules.swift" "$SRC/ListeningMode.swift" "$SRC/ResumeParser.swift" "$SRC/SignInMessages.swift" "$SRC/UpdateNoticeRules.swift" "$SRC/LanguageRules.swift" "$SRC/ActivityLog.swift" "$SRC/FreezeRules.swift" \
+  "$SRC/AudioInputRoute.swift" "$SRC/StealthSelfTestRules.swift" "$SRC/ListeningMode.swift" "$SRC/ResumeParser.swift" "$SRC/SignInMessages.swift" "$SRC/UpdateNoticeRules.swift" "$SRC/LanguageRules.swift" "$SRC/ActivityLog.swift" "$SRC/FreezeRules.swift" "$SRC/DeveloperOverrides.swift" \
   "$ROOT/tools/regression/main.swift" -o "$BUILD/regressions"
 "$BUILD/regressions"
 
@@ -116,3 +116,9 @@ echo "FLUX CHECK: Deepgram Flux, as Windows"
 # The compact bar window is handed the view model (ModePill reads it from the environment; without it Compact crashed the app).
 grep -q 'AnswerOverlayView(vm: vm).environment(vm)' "$ROOT/InterviewCopilot/InterviewCopilot/Views/CameraOverlayView.swift" || { echo "COMPACT CHECK FAILED: the compact bar window has no view model in its environment"; exit 1; }
 echo "COMPACT CHECK: the compact bar gets the view model"
+
+# No test may ever use the owner's real data folder (2026-12-02: a test signed in as a fake account in the real folder and the
+# app cleared the owner's resume and interviews). Scripts must not name it, and the app sends every test run elsewhere.
+if grep -lE 'Application Support' "$ROOT"/tests/scenarios/*.sh "$ROOT"/tests/scenarios/*.py 2>/dev/null | grep -q .; then
+  echo "DATA CHECK FAILED: a test script names the real Application Support folder:"; grep -lE 'Application Support' "$ROOT"/tests/scenarios/*.sh "$ROOT"/tests/scenarios/*.py; exit 1; fi
+echo "DATA CHECK: no test script names the real data folder; every Debug test run gets its own"

@@ -13,18 +13,14 @@ APP="$1"; BIN="$APP/Contents/MacOS/InterviewCopilot"
 [ -x "$BIN" ] || { echo "no app at $APP"; exit 2; }
 HERE="$(cd "$(dirname "$0")" && pwd)"
 LOG=~/Library/Logs/InterviewCopilot-debug.log
-DIR=~/Library/Application\ Support/InterviewCopilot
-cp "$DIR/settings.json" /tmp/flow-settings.bak 2>/dev/null
-python3 - <<'PY'
-import json,os
-p=os.path.expanduser('~/Library/Application Support/InterviewCopilot/settings.json')
-d=json.load(open(p)); d['listeningMode']='auto'; d['screenAnswers']=True; json.dump(d,open(p,'w'))
-PY
+DIR=/tmp/glass/lab/data-flow   # a test folder, never the person's real one
+rm -rf "$DIR"; mkdir -p "$DIR"
+echo '{"listeningMode":"auto","screenAnswers":true}' > "$DIR/settings.json"
 touch "$DIR/onboarding_seen"
 pkill -f "Replysis-dev.app/Contents/MacOS" 2>/dev/null; pkill -f "Debug/InterviewCopilot.app/Contents/MacOS" 2>/dev/null; sleep 2
 python3 "$HERE/mock_backend.py" healthy-credits 18190 >/tmp/flow-mock.out 2>&1 & MOCK=$!; sleep 1
 L=$(wc -l < "$LOG")
-REPLYSIS_BACKEND_URL=http://127.0.0.1:18190 REPLYSIS_TOKEN_URL=http://127.0.0.1:18190/token REPLYSIS_TEST_SESSION=stale REPLYSIS_HEADLESS=1 \
+REPLYSIS_BACKEND_URL=http://127.0.0.1:18190 REPLYSIS_TOKEN_URL=http://127.0.0.1:18190/token REPLYSIS_TEST_SESSION=stale REPLYSIS_HEADLESS=1 REPLYSIS_DATA_DIR="$DIR" \
   REPLYSIS_FLOW_SCRIPT="start:10,back:8,start:8,finish:8" "$BIN" >/dev/null 2>&1 & PID=$!
 sleep 50
 fail=0
@@ -44,6 +40,5 @@ echo "$T" | sed -n "${s1:-1},${b1:-1}p" | grep -qE "listening started|AUTO: re-a
 echo "$T" | sed -n "${b1:-1},${s2:-1}p" | grep -q "preparing screenshots stopped" && ok "back to Setup stopped screen preparation" || no "back to Setup left the screen being watched"
 echo "$T" | sed -n "${f1:-1},\$p" | grep -q "preparing screenshots stopped" && ok "Finish stopped screen preparation" || no "Finish left the screen being watched"
 pkill -f "Debug/InterviewCopilot.app/Contents/MacOS" 2>/dev/null; kill $MOCK 2>/dev/null
-cp /tmp/flow-settings.bak "$DIR/settings.json" 2>/dev/null
 [ $fail -eq 0 ] && echo "FLOW: all checks passed" || echo "FLOW: FAILED"
 exit $fail
