@@ -171,3 +171,8 @@ SE="$ROOT/InterviewCopilot/InterviewCopilot/Models/SpeechmaticsEngine.swift"
   || { echo "TAP LATCH CHECK FAILED: something other than a failed tap start turns the computer's sound off"; exit 1; }
 grep -q 'close(probe)   //' "$ROOT/InterviewCopilot/InterviewCopilot/Models/SystemAudioTapper.swift" || { echo "TAP LATCH CHECK FAILED: the probe handle leaks"; exit 1; }
 echo "TAP LATCH CHECK: a dead engine keeps the computer's sound; the probe handle is closed"
+
+# The candidate's own words are never merged into the question as a continuation while an interviewer is present (review 2026-12-02).
+grep -B1 -A3 'startedWithinWindow || speechBeganWhileLoading || saidBeforeAnswer,' "$VM" | grep -q '!AutoTurnDetector.ignoreCandidateTurn' \
+  || { echo "CONTINUATION CHECK FAILED: the candidate's words can be merged into the question"; exit 1; }
+echo "CONTINUATION CHECK: the candidate's words are never merged into the question"

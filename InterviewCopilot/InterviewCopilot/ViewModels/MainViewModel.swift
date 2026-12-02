@@ -3833,6 +3833,9 @@ class MainViewModel {
         let startedWithinWindow = startedAt.timeIntervalSince(lastAnsweredAt) < continuationStartWindow
         if !lastAnsweredQuestion.isEmpty, additionWords >= 2, sinceAnswer < continuationWindow,
            startedWithinWindow || speechBeganWhileLoading || saidBeforeAnswer,
+           // The candidate's own words (microphone only, an interviewer present) are never an addition to the question: they
+           // were glued on and answered again, replacing the answer being read and spending an answer (review 2026-12-02).
+           !AutoTurnDetector.ignoreCandidateTurn(micOn: micCaptureActive, source: lastTurnSource, lastInterviewerAt: lastInterviewerTurnAt),
            // ...and it has to be an ADDITION, not the next question. Speaking over the
            // answer used to be enough on its own, which glued separate questions together.
            AutoTurnDetector.isFollowUpAddition(addition),
