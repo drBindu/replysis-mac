@@ -2172,6 +2172,13 @@ class MainViewModel {
             let diff = ScreenPrint.describeDifference(preparedFine, prints.1)
             if ScreenPrint.sameScreenClosely(prints.1, preparedFine), preparedViewUsableForKey(), let id = preparedImageId {
                 imageIds = [id]
+                // The top of a long problem scrolled past is sent too, as usableImageIds does: only the bottom reached the
+                // model when the view was reused (review 2026-12-02).
+                if recentShots.count > 1, let oldest = recentShots.first, oldest.id != id,
+                   Date().timeIntervalSince(oldest.at) < preparedImageLifetime,
+                   (recentShots.last?.bytes ?? 0) + oldest.bytes <= Self.maxTotalShotBytes {
+                    imageIds = [oldest.id, id]
+                }
                 reusedAhead = true
                 // The server hands a view back once, so the id is spent here.
                 preparedImageId = nil; preparedSignature = []; preparedFine = []
@@ -2411,7 +2418,7 @@ class MainViewModel {
     }
 
     /// Said under a screen answer whose stream stopped part way, after the part that arrived.
-    static let screenAnswerStopped = "The rest of this answer did not arrive. Press F8 to read the screen again."
+    static let screenAnswerStopped = "The rest of this answer did not arrive. Press F9 to read the screen again."
 
     /// Phrases the answer uses when it cannot see all of the question. NEED: is what the prompt asks for; the
     /// rest are what the model writes when it follows the spirit and not the letter.
@@ -2610,7 +2617,9 @@ class MainViewModel {
         nonisolated(unsafe) let shot = image
         let prints = await Self.offMain { (Self.coarseSignature(image: shot), ScreenPrint.fine(shot)) }
         let signature = prints.0, fine = prints.1
-        if Self.signaturesMatch(signature, preparedSignature),
+        // Still only when the fine print matches too: a typed word leaves the 16x16 print alone, and skipping on it left the
+        // view sent ahead out of date, so every F9 after an edit read fresh (review 2026-12-02).
+        if Self.signaturesMatch(signature, preparedSignature), ScreenPrint.sameScreenClosely(fine, preparedFine),
            Date().timeIntervalSince(preparedImageAt) < preparedImageLifetime, preparedImageId != nil {
             preparedShotDataAt = Date()   // the picture on hand still shows what is there
             return
