@@ -528,6 +528,8 @@ class MainViewModel {
 
     func reconnectAfterWake() {
         lastWakeAt = Date()
+        // The time asleep is not listening time: the meter starts again from the wake.
+        if listeningSince != nil { listeningSince = Date() }
         dlog("WAKE: the Mac woke up; reconnecting speech in \(Self.wakeReconnectDelay)s instead of waiting for the old connection to time out", tag: "SM")
         // The answer connection that was open when the lid closed is dead too. Drop it now and open a fresh one
         // (again below, once the adapter is back), so the first question meets a warm connection, not a dead socket.
@@ -4623,8 +4625,12 @@ class MainViewModel {
         /// starts the clock. nil means nothing has been heard yet.
         static func countableSeconds(start: Date, now: Date, lastWords: Date?) -> Double {
             guard now > start, let lastWords = lastWords else { return 0 }
-            return lastWords > start.addingTimeInterval(-speechWindow) ? now.timeIntervalSince(start) : 0
+            // Never more than one tick and a half at a time: the meter adds time every 5 s, so a longer interval is a Mac
+            // that slept (lid closed mid-interview) or a frozen app, and nobody was listened to. The whole 5 minutes of
+            // a closed lid were billed on the first tick after waking (review 2026-12-02).
+            return lastWords > start.addingTimeInterval(-speechWindow) ? min(now.timeIntervalSince(start), maxInterval) : 0
         }
+        static let maxInterval: TimeInterval = 8
 
         /// Mid-turn: whole minutes only, remainder carried forward.
         static func minutesFromTick(unreported: Double) -> (report: Int, carry: Double) {

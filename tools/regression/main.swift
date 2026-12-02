@@ -1766,6 +1766,12 @@ enum MainViewModelStandIn {
         return zip(x, y).filter { abs(Int($0) - Int($1)) > 1 }.count <= 6
     }
 }
+for prompt in ["Let me see an example of polymorphism.", "Let me see your approach to this.", "Let me check your knowledge of SQL."] {
+    check(InstantReplies.holdResponse(prompt) == nil, "a prompt to the candidate is never a hold: \(prompt)")
+}
+for hold in ["Let me pull up your resume.", "Let me share my screen.", "Let me bring up the problem.", "Let me check my notes real quick."] {
+    check(InstantReplies.holdResponse(hold) != nil, "a hold with a look-up object: \(hold)")
+}
 print("RESULT: \(passed) passed, \(failed) failed")
 exit(failed == 0 ? 0 : 1)
 

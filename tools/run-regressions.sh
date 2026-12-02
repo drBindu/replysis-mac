@@ -186,3 +186,6 @@ grep -A3 'if self.permissionRelaunchPending, self.appStep != .interview' "$VM" |
 echo "RELAUNCH CHECK: a permission grant relaunches only outside an interview"
 grep -q 'if via != "phone" {' "$VM" && grep -q 'setListeningMode(.auto, via: "phone")' "$VM" || { echo "PHONE CHECK FAILED: hiding for phone only cancels the answer being written"; exit 1; }
 echo "PHONE CHECK: hiding for phone only keeps the answer being written"
+grep -q 'min(now.timeIntervalSince(start), maxInterval)' "$VM" && grep -A3 'func reconnectAfterWake() {' "$VM" | grep -q 'listeningSince = Date()' \
+  || { echo "METER CHECK FAILED: a sleeping Mac can be billed as listening"; exit 1; }
+echo "METER CHECK: sleep is never billed as listening"
