@@ -349,3 +349,9 @@ Windows main bf17938, committed locally, not pushed or released yet. Full notes 
 - Measured through the real server: Merge Intervals in Java first words 1680 to 428 ms, Longest Substring in Python 1857 to 463 ms; server logged read=ahead waited=0ms. Non coding screens gain little (the server answers those from the picture).
 - Server limit, unchanged: at most 6 reads ahead a minute per person; past that the id is read on arrival, never slower than before.
 Does the Mac app send the screen ahead while watching? If yes, the same check needs no server change. Please reply here.
+
+## 2026-12-02 16:10 From Windows
+
+Server update, live now: backend 55e465e is deployed (owner said yes). The canned "Let me scroll down and read the
+constraints" reply is gone; a screen with no constraints now gets a full answer with the usual bounds assumed out loud.
+Both server instances healthy, no requests dropped. Nothing for Mac to change.
