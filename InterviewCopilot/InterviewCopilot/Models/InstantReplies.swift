@@ -117,9 +117,7 @@ enum InstantReplies {
         // of your background" and "Let me see you reverse a linked list" are prompts, not holds (review 2026-12-02; Windows
         // PromptBuilder.cs:497 has the wider rule).
         + #"let me (?:quickly |just )?(?:see|think|check|look|pull|find|share|open|note|write)(?: (?:up|at|into|over|down|through))?"#
-        + #"(?: (?:something|that|this|it|them|my notes|the notes|some notes|my screen|the screen|the doc|the document|the code|"#
-        + #"the details|your resume|your cv|your profile|the time|my calendar|the job description|the jd|one thing|a few things)"#
-        + #"(?: (?:up|down|out|over|real quick|quickly))?)?|"#
+        + #"(?! you\b| how\b| what\b| whether\b| if you\b| a sense\b)(?: (?:the|my|your|our|this|that|a|an|some|it|them|something|one|a few)\b(?:(?! and\b| then\b| me\b| us\b)[^?.!,]){0,30})?|"#
         + #"(?:i'm|im|i am) (?:just )?(?:taking|making|writing) (?:a few |some )?notes)"#
         + #"(?:\s+(?:please|quickly|here|there|now|real quick|a second|a moment))?[,.!]*$"#
 

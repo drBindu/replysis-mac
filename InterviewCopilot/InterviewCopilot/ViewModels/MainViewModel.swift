@@ -833,7 +833,8 @@ class MainViewModel {
         // (like opening the debug log) happened to trigger a refresh.
         self.refreshHotkeyGate()
         // Stop after 5 min from the first activation, even across multiple reopens.
-        if let start = self.permPollingStarted, Date().timeIntervalSince(start) > 300 {
+        // ...but never while a relaunch waits for the interview to end: it would be lost (review 2026-12-02).
+        if let start = self.permPollingStarted, Date().timeIntervalSince(start) > 300, !self.permissionRelaunchPending {
             let t = self.permTimer
             self.permTimer = nil
             self.permPollingStarted = nil
@@ -1413,10 +1414,10 @@ class MainViewModel {
         if case .behavioral = qType { answerIsBehavioral = true } else { answerIsBehavioral = false }
 
         // Replies that fit what was said, calmly (Windows round 25).
-        if builder.isGreeting(q)  { finishAI(question: q, answer: InstantReplies.greetingResponse(said: q));  return }
-        if builder.isSmallTalk(q) { finishAI(question: q, answer: InstantReplies.smallTalkResponse(said: q)); return }
+        if builder.isGreeting(q)  { finishAI(question: q, answer: InstantReplies.greetingResponse(said: q), remember: false);  return }
+        if builder.isSmallTalk(q) { finishAI(question: q, answer: InstantReplies.smallTalkResponse(said: q), remember: false); return }
         // Holds, acknowledgements and call checks: nothing to answer, so no request and no charge (Windows round 24).
-        if let reply = InstantReplies.holdResponse(q) { finishAI(question: q, answer: reply); return }
+        if let reply = InstantReplies.holdResponse(q) { finishAI(question: q, answer: reply, remember: false); return }
         // A repeat "any other questions?" or the final sign-off gets a short, human reply
         // instead of another invented question. The first invitation still reaches the model.
         // Same order as Windows. See PromptBuilder.closingResponse.
@@ -2030,8 +2031,11 @@ class MainViewModel {
         dlog("HISTORY: showing answer \(i + 1) of \(answerHistory.count)", tag: "HISTORY")
     }
 
+    /// - Parameter remember: false for the app's own instant replies (greetings, holds, call checks, sign-offs): with four turns
+    ///   of history in the prompt, "let me check", "okay" and "can you hear me" pushed the real question out before its
+    ///   follow-up (review 2026-12-02).
     private func finishAI(question: String, answer: String, prefix: String = "",
-                          historyAnswer: String? = nil) {
+                          historyAnswer: String? = nil, remember: Bool = true) {
         answerHistory.append(AnsweredTurn(question: question, answer: answer, at: Date()))
         // Bounded: an interview is dozens of turns, and this is only ever read by a person.
         if answerHistory.count > 60 { answerHistory.removeFirst() }
@@ -2043,7 +2047,7 @@ class MainViewModel {
             newerAnswerWaiting = true
             newerAnswerCount += 1
             lastAnsweredAnswer = answer
-            PromptBuilder.shared.addToHistory(question: question, answer: historyAnswer ?? answer)
+            if remember { PromptBuilder.shared.addToHistory(question: question, answer: historyAnswer ?? answer) }
             appendToSessionLog(q: question, a: answer)
             stopThinkingUI()
             return
@@ -2053,7 +2057,7 @@ class MainViewModel {
         // user reads this aloud to rehearse, and without this the app hears its own answer
         // coming back and treats it as a fresh question.
         lastAnsweredAnswer = answer
-        PromptBuilder.shared.addToHistory(question: question, answer: historyAnswer ?? answer)
+        if remember { PromptBuilder.shared.addToHistory(question: question, answer: historyAnswer ?? answer) }
         appendToSessionLog(q: question, a: answer)
         stopThinkingUI()
     }

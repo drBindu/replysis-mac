@@ -625,6 +625,8 @@ class SpeechmaticsEngine {
                 if let self {
                     let wait = EngineRestartPolicy.waitAfterExit(livedSeconds: Date().timeIntervalSince(self.engineLaunchedAt), quickExits: &self.quickExits)
                     self.restartNotBefore = Date().addingTimeInterval(wait)
+                    // Quick exits never turn the computer's sound off: a refused key or a busy microphone exit just as fast,
+                    // and dropping the sound for them left the interviewer unheard (tried 2026-12-02, engine_death_keeps_tap).
                     if wait > 0 { dlog("SM: the engine exited \(self.quickExits) times right after starting; next start in \(Int(wait)) s", tag: "SM") }
                 }
                 self?.isRunning = false
@@ -1140,6 +1142,7 @@ class SpeechmaticsEngine {
         engineCancelled = true
         stoppedByUser = true      // deliberate stop — retry loops must not resurrect it
         isReady = false
+        quickExits = 0; restartNotBefore = .distantPast   // a new session does not inherit the last one's backoff
         sysAudioCrashed = false   // reset for next session — will try sys audio again
         if #available(macOS 14.2, *) { SystemAudioTapper.shared.stop() }   // stop the in-app tap
         monitorTimer?.invalidate(); monitorTimer = nil

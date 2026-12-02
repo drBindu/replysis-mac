@@ -1618,6 +1618,17 @@ if let bound = OAuthLoopback.bind() {
                                            isCancelled: { Date().timeIntervalSince(t0) > 0.3 })
     check(cb == nil && Date().timeIntervalSince(t0) < 1.5, "Google sign-in: Cancel ends the wait at once, not after 5 minutes")
 } else { check(false, "Google sign-in: could not open a loopback port for the cancel test") }
+// Review of tonight's fixes (2026-12-02): real sign-offs and holds still caught, prompts to the candidate still not.
+for done in ["That's all from our side.", "That's all for me, thank you.", "That's all I wanted to ask."] {
+    check(PromptBuilder.isInterviewEndStatement(done), "a real sign-off is still caught: \(done)")
+}
+for hold in ["Let me pull up the question.", "Let me share the link in chat.", "Let me open the editor."] {
+    check(InstantReplies.holdResponse(hold) != nil, "a real hold is still caught: \(hold)")
+}
+for prompt in ["Let me see how you would design a cache.", "Let me see you reverse a linked list.", "Let me get a sense of your background.",
+               "Let me look at your code and walk me through it."] {
+    check(InstantReplies.holdResponse(prompt) == nil, "a prompt to the candidate still goes to the model: \(prompt)")
+}
 print("RESULT: \(passed) passed, \(failed) failed")
 exit(failed == 0 ? 0 : 1)
 

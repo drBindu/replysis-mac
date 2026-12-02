@@ -591,7 +591,7 @@ class PromptBuilder {
             // was answered with the goodbye mid-interview; review 2026-12-02). With "from my side" it may be followed by thanks.
             let bare = !said.contains(" my ") && !said.contains("questions") && !said.contains("i had") && !said.contains("i have")
                 && !said.contains("done for")
-            let leftover = after.rxReplace(#"\b(?:i had|i have|that i had|thank you|thanks|so much|very much|for (?:your|the) time|for today|for now|sir|madam|ma'am|guys|everyone|okay|ok)\b"#, "")
+            let leftover = after.rxReplace(#"\b(?:i had|i have|that i had|i wanted to ask|i wanted to know|i needed|for me|from (?:our|my) (?:side|end)|thank you|thanks|so much|very much|for (?:your|the) time|for today|for now|sir|madam|ma'am|guys|everyone|okay|ok)\b"#, "")
                 .trimmingCharacters(in: CharacterSet.alphanumerics.inverted)
             // Whole words, so "know" is not "now" (review 2026-12-02).
             let movesOn = after.contains("?") || after.rxHas(#"\b(?:now|next|move on|let'?s|coding|tell me|give me|share|talk about|walk me|can you|could you|so(?! much)|but)\b"#)

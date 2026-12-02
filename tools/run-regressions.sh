@@ -135,8 +135,8 @@ echo "LABEL CHECK: labels in normal case"
 # Call checks are never answered in Auto, and holds, acknowledgements and call checks get an instant reply with no request
 # (Windows 2026-11-29 and round 24); the engine's dropped unclear speech reaches the diary (2026-11-29).
 [ "$(grep -c 'InstantReplies.isWholeCallCheck' "$VM")" -ge 3 ] && grep -q '"turn_ignored", \["why": "callcheck"\]' "$VM" || { echo "CALL CHECK FAILED: Auto can answer a call check"; exit 1; }
-grep -q 'if let reply = InstantReplies.holdResponse(q) { finishAI(question: q, answer: reply); return }' "$VM" || { echo "CALL CHECK FAILED: a hold is sent to the model"; exit 1; }
-grep -q 'InstantReplies.greetingResponse(said: q)' "$VM" && grep -q 'InstantReplies.smallTalkResponse(said: q)' "$VM" || { echo "CALL CHECK FAILED: one canned line answers every pleasantry"; exit 1; }
+grep -q 'if let reply = InstantReplies.holdResponse(q) { finishAI(question: q, answer: reply, remember: false); return }' "$VM" || { echo "CALL CHECK FAILED: a hold is sent to the model"; exit 1; }
+grep -q 'InstantReplies.greetingResponse(said: q), remember: false' "$VM" && grep -q 'InstantReplies.smallTalkResponse(said: q), remember: false' "$VM" || { echo "CALL CHECK FAILED: one canned line answers every pleasantry"; exit 1; }
 grep -q '">>> TURN DROPPED"' "$SRC/SpeechmaticsEngine.swift" && grep -q '"turn_ignored", \["why": "unclear"\]' "$SRC/SpeechmaticsEngine.swift" || { echo "CALL CHECK FAILED: dropped unclear speech is not in the diary"; exit 1; }
 grep -q 'ClientErrorReporter.resetHeardCounts()' "$SRC/SpeechmaticsEngine.swift" && grep -q 'detailTail(engineTail, heard)' "$SRC/ClientErrorReporterSend.swift" || { echo "REPORT CHECK FAILED: problem reports do not say what was heard"; exit 1; }
 grep -q 'AnswerLayout.listBullets(prose)' "$VM" || { echo "BULLET CHECK FAILED: spoken list lines can show dashes"; exit 1; }
@@ -167,7 +167,7 @@ echo "HISTORY CHECK: browsing older answers never drops one coming in"
 # A dead engine is restarted WITH the computer's sound; only a tap that will not start falls back to the microphone for the
 # session (review 2026-12-02: any exit latched sysAudioCrashed and the interviewer went unheard). And the tap's read handle is closed.
 SE="$ROOT/InterviewCopilot/InterviewCopilot/Models/SpeechmaticsEngine.swift"
-[ "$(grep -c 'sysAudioCrashed = true' "$SE")" = "1" ] && grep -B4 'sysAudioCrashed = true' "$SE" | grep -q 'else {' \
+[ "$(grep -cE 'sysAudioCrashed = true' "$SE")" = "1" ] && grep -B4 -E '^ *sysAudioCrashed = true' "$SE" | grep -q 'else {' \
   || { echo "TAP LATCH CHECK FAILED: something other than a failed tap start turns the computer's sound off"; exit 1; }
 grep -q 'close(probe)   //' "$ROOT/InterviewCopilot/InterviewCopilot/Models/SystemAudioTapper.swift" || { echo "TAP LATCH CHECK FAILED: the probe handle leaks"; exit 1; }
 echo "TAP LATCH CHECK: a dead engine keeps the computer's sound; the probe handle is closed"
