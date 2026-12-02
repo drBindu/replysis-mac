@@ -157,3 +157,9 @@ echo "HOLD CHECK: asks early only for a server that holds, signed in only; go at
 grep -q 'CATapDescription(monoGlobalTapButExcludeProcesses: \[\])' "$SRC/SystemAudioTapper.swift" && ! grep -qE 'deviceUID *=|MixdownOfProcesses|andDeviceUID' "$SRC/SystemAudioTapper.swift" \
   || { echo "MEETING AUDIO CHECK FAILED: the tap no longer hears every app on every output"; exit 1; }
 echo "MEETING AUDIO CHECK: a global tap hears every app on every output device"
+
+# Looking at an older answer never drops an answer coming in, spoken or screen (92ec3e5 and spoken_history.sh): every answer
+# stream checks answerStreamEpoch, which browsing does not move.
+VM="$ROOT/InterviewCopilot/InterviewCopilot/ViewModels/MainViewModel.swift"
+if grep -nE 'self\.answerEpoch == epoch' "$VM" >/dev/null; then echo "HISTORY CHECK FAILED: an answer stream still checks answerEpoch, so browsing drops it"; exit 1; fi
+echo "HISTORY CHECK: browsing older answers never drops one coming in"

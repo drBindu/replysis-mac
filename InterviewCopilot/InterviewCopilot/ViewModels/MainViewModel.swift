@@ -1431,9 +1431,10 @@ class MainViewModel {
 
         let msgArr = answerMessages(for: q, resumeFacts: resumeFacts, qType: qType, isDrill: isDrill)
 
-        // Capture the current generation. If the user clears / starts a new answer
-        // mid-stream, answerEpoch changes and these stale callbacks are ignored.
-        let epoch = answerEpoch
+        // Capture the current generation. If the user clears / starts a new answer mid-stream, these stale callbacks are
+        // ignored. Looking at an older answer (⌃⌥← / ⌃⌥→) does not replace it: that used to drop the answer mid-stream,
+        // lose an answer already charged for and leave the app busy (the same bug the screen read had, 92ec3e5).
+        let epoch = answerStreamEpoch
 
         // Time the answer. This app is sold on being fast and has never measured itself, so
         // "it feels slow" had no number attached and no way to tell WHERE the time goes:
@@ -1449,7 +1450,7 @@ class MainViewModel {
             question: q, resume: resumeText, provider: provider, messages: msgArr,
             onUsedEarly: { usedEarly = true },
             onToken: { [weak self] token in
-                guard let self = self, self.answerEpoch == epoch else { return }
+                guard let self = self, self.answerStreamEpoch == epoch else { return }
                 accumulated += token; tokenCount += 1
                 if tokenCount == 1 {
                     self.showThinking = false
@@ -1468,11 +1469,13 @@ class MainViewModel {
                     // The same cleaning the finished answer gets, so a hand-back ("let me know if you want
                     // more") is never shown and then removed, and fences never show raw.
                     let soFar = AnswerLayout.composeSpokenAnswer(self.cleanAIOutput(accumulated), allowClosingQuestion: allowClosingQuestion)
-                    self.aiAnswer = "Q: \(q)\n\n\(lowBanner)\(soFar)"
+                    let shown = "Q: \(q)\n\n\(lowBanner)\(soFar)"
+                    // While an older answer is being read the new one fills in underneath, one ⌃⌥→ away.
+                    if self.historyIndex != nil { self.liveAnswer = shown } else { self.aiAnswer = shown }
                 }
             },
             onDone: { [weak self] in
-                guard let self = self, self.answerEpoch == epoch else { return }
+                guard let self = self, self.answerStreamEpoch == epoch else { return }
                 dlog(String(format: "LATENCY: complete in %.2fs (%d tokens)",
                             Date().timeIntervalSince(askedAt), tokenCount), tag: "PERF")
                 let final = AnswerLayout.composeSpokenAnswer(self.cleanAIOutput(accumulated), allowClosingQuestion: allowClosingQuestion)
@@ -1483,7 +1486,8 @@ class MainViewModel {
                 Task { [weak self] in await self?.fetchCredits() }
             },
             onError: { [weak self] err in
-                guard let self = self, self.answerEpoch == epoch else { return }
+                guard let self = self, self.answerStreamEpoch == epoch else { return }
+                self.returnToLive()   // a failed answer is said where they are looking
                 if err == "NO_CREDITS" {
                     self.showOutOfAnswers()
                 }
