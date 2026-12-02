@@ -869,8 +869,10 @@ do {
     check(retina?.width == 1760 && retina?.height == 1100, "screen size: a Retina screen is read and sent at a 1100 short edge")
     let wide = ScreenOcr.uploadSize(width: 5120, height: 1440, wholeScreen: true)
     check(wide?.width == 2560 && wide?.height == 720, "screen size: a very wide screen is capped at a 2560 long edge")
-    let win = ScreenOcr.uploadSize(width: 3000, height: 2000, wholeScreen: false)
-    check(win?.width == 1536 && win?.height == 1024, "screen size: a window is capped at a 1536 long edge")
+    let win = ScreenOcr.uploadSize(width: 1800, height: 850, wholeScreen: false)
+    check(win?.width == 1536 && win?.height == 725, "screen size: a window smaller than a screen is capped at a 1536 long edge")
+    let huge = ScreenOcr.uploadSize(width: 3000, height: 2000, wholeScreen: false)
+    check(huge?.width == 1650 && huge?.height == 1100, "screen size: a window as big as a screen gets the whole-screen caps (from its size, Windows fix 7)")
     let small = ScreenOcr.uploadSize(width: 900, height: 600, wholeScreen: false)
     check(small?.width == 900 && small?.height == 600, "screen size: a small window is never made larger")
     check(ScreenOcr.uploadSize(width: 0, height: 600, wholeScreen: true) == nil, "screen size: an empty capture has no size")
@@ -1628,6 +1630,141 @@ for hold in ["Let me pull up the question.", "Let me share the link in chat.", "
 for prompt in ["Let me see how you would design a cache.", "Let me see you reverse a linked list.", "Let me get a sense of your background.",
                "Let me look at your code and walk me through it."] {
     check(InstantReplies.holdResponse(prompt) == nil, "a prompt to the candidate still goes to the model: \(prompt)")
+}
+
+/// The view model's source, given by run-regressions.sh (the view model is not in this build), for the checks that read it.
+let screenVmSource = (try? String(contentsOfFile: CommandLine.arguments.count > 1 ? CommandLine.arguments[1] : "", encoding: .utf8)) ?? ""
+
+// Screen read: the eight fixes Windows found on eleven interview screens (MAC_CATCHUP 2026-12-01), as they apply here.
+do {
+    // 2. The long dash rule: a closing curly quote is left alone, a long or short dash in prose becomes plain punctuation.
+    check(AnswerLayout.postProcess("The error says \u{201C}undefined\u{201D} here, so the list never arrived.").contains("\u{201C}undefined\u{201D} here"),
+          "screen read: a closing curly quote is left alone (never turned into a comma)")
+    check(AnswerLayout.postProcess("I would use a hash map \u{2014} it gives constant time lookups.") == "I would use a hash map, it gives constant time lookups.",
+          "screen read: a long dash in prose becomes plain punctuation")
+    check(!AnswerLayout.postProcess("Sort first \u{2013} then merge.").contains("\u{2013}"), "screen read: and so does a short dash used as one")
+    // 1. A fenced block under SOLUTION was put away twice and restored oldest first, so the code came back as a placeholder.
+    let solved = AnswerLayout.postProcess("APPROACH\nTwo pointers.\nSOLUTION\n```python\nx = 1\n```\nCOMPLEXITY\nTime O(1)")
+    check(solved.contains("```python\nx = 1\n```") && !solved.contains("\u{E000}"), "screen read: a fenced block under SOLUTION comes back whole")
+    check(AnswerLayout.split(solved).code == "x = 1", "screen read: and reaches the code panel")
+    // 3. TRADE-OFF is a title (the hyphen).
+    let design = AnswerLayout.postProcess("DESIGN\nA cache in front of the database.\nTRADE-OFF\nConsistency against speed.")
+    check(design.contains("database.\n\nTRADE-OFF\nConsistency"), "screen read: TRADE-OFF gets the same gap above it as every other title")
+    // 5. What a follow-up is given keeps code exactly, and now keeps the SCREEN NOTES the shown answer leaves out.
+    let rawCode = "APPROACH\n**Two pointers.**\nSOLUTION\n```cpp\nListNode* reverse(ListNode* head) {\n    return head;\n}\n```\n```python\ndef f(*args, **kwargs):\n    return my_var_name\n```\nSCREEN NOTES\nTop bar: Problems, Contest, Discuss. Language picker set to Python3."
+    let shown = AnswerLayout.composeScreenAnswer(rawCode)
+    let kept = AnswerLayout.screenAnswerForHistory(shown: shown, raw: rawCode)
+    check(kept.contains("ListNode* reverse(ListNode* head)"), "screen read: code kept for follow-ups keeps its pointer stars")
+    check(kept.contains("def f(*args, **kwargs):") && kept.contains("my_var_name"), "screen read: and its keyword stars and underscores")
+    check(kept.contains("\nTwo pointers.\n") && !kept.contains("**Two"), "screen read: while bold markers in the prose are still removed")
+    check(!shown.contains("Top bar:") && kept.hasSuffix("SCREEN NOTES\nTop bar: Problems, Contest, Discuss. Language picker set to Python3."),
+          "screen read: the SCREEN NOTES are not shown but are kept whole for follow-ups")
+    check(AnswerLayout.screenAnswerForHistory(shown: "Answer only.", raw: "SAY THIS\nAnswer only.") == "Answer only.", "screen read: an answer with no notes is kept as shown")
+    check(AnswerLayout.screenNotes("```\nSCREEN NOTES = 1\n```\nSAY THIS\nHi") == "", "screen read: a line of code is never taken for the notes")
+    // 4. Titles left in the answer box read in normal case; code and sentences in capitals are untouched.
+    check(AnswerLayout.calmHeadings("ANSWER\nC. FETCH\n\nWHY\nFetch is a browser API.\n\nTRADE-OFF\nSpeed.\n\nWHAT THIS IS\nA form.\n\nDO THIS\nSubmit.")
+          == "Answer\nC. FETCH\n\nWhy\nFetch is a browser API.\n\nTrade-off\nSpeed.\n\nWhat this is\nA form.\n\nDo this\nSubmit.",
+          "screen read: the titles left on screen read in normal case")
+    check(AnswerLayout.calmHeadings("SELECT name FROM users\nWHERE id = 1") == "SELECT name FROM users\nWHERE id = 1", "screen read: a line of code in capitals is not a title")
+    check(AnswerLayout.calmHeadings("The answer is C. FETCH is not a method.") == "The answer is C. FETCH is not a method.", "screen read: capitals inside a sentence are left alone")
+    check(AnswerLayout.split("ANSWER\nB. 42\n\nWHY\nIt is the sum.").prose == "Answer\nB. 42\n\nWhy\nIt is the sum.", "screen read: the answer box shows them calm")
+    // 7. Size from the pixels: a maximised window on a 1080p display is sent at full size, like the whole screen.
+    let maxed = ScreenOcr.uploadSize(width: 1920, height: 1050, wholeScreen: false)
+    check(maxed?.width == 1920 && maxed?.height == 1050, "screen size: a maximised window on a 1080p display is not cut to 1536")
+    let big = ScreenOcr.uploadSize(width: 2560, height: 1400, wholeScreen: false)
+    check(big?.height == 1100, "screen size: a maximised window on a large display gets the whole-screen caps")
+    check(ScreenOcr.uploadSize(width: 1280, height: 800, wholeScreen: false)?.width == 1280, "screen size: a smaller window keeps the window cap")
+    // 8. An answer that stops part way keeps what arrived (checked in the view model's source).
+    if screenVmSource.isEmpty { print("skip  the view model source was not given; its screen checks are not run") }
+    else {
+        check(screenVmSource.contains("let partial = accumulated.isEmpty ? \"\" : AnswerLayout.composeScreenAnswer(accumulated)"),
+              "screen read: an answer that stops part way keeps what arrived")
+        check(screenVmSource.contains("answer: AnswerLayout.screenAnswerForHistory(shown: answer, raw: raw)"),
+              "screen read: a finished screen answer is kept for follow-ups with its notes")
+    }
+}
+
+// A whole-screen key read answers from the view sent ahead only while the screen still shows it (Windows bf17938, 2026-12-02).
+do {
+    let cells = ScreenPrint.columns * ScreenPrint.rows
+    let blank = [UInt8](repeating: 40, count: cells)
+    var caret = blank; caret[100] = 0
+    var caretAndClock = caret; caretAndClock[2000] = 5
+    var typedWord = caretAndClock; typedWord[700] = 4; typedWord[701] = 4
+    check(ScreenPrint.sameScreenClosely(blank, blank), "key read: the same screen reuses the view sent ahead")
+    check(ScreenPrint.sameScreenClosely(blank, caretAndClock), "key read: a blinking caret and a ticking clock still count as the same screen")
+    check(!ScreenPrint.sameScreenClosely(blank, typedWord), "key read: a typed word on top of that is a new screen, read fresh")
+    check(!ScreenPrint.sameScreenClosely(blank, []) && !ScreenPrint.sameScreenClosely([], []), "key read: no fingerprint never counts as the same screen")
+
+    // The same on pixels shaped like a real editor at 1080p: 14 px code, a 2 px caret, a timer top right.
+    func editor(caretOn: Bool, extraWord: String?, timerTick: Bool) -> CGImage? {
+        let w = 1920, h = 1080
+        guard let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+                                  bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return nil }
+        ctx.setFillColor(red: 1, green: 1, blue: 1, alpha: 1); ctx.fill(CGRect(x: 0, y: 0, width: w, height: h))
+        let font = CTFontCreateWithName("Menlo" as CFString, 14, nil)
+        func text(_ s: String, _ x: CGFloat, _ top: CGFloat) {
+            let attr = NSAttributedString(string: s, attributes: [.font: font, .foregroundColor: CGColor(gray: 0, alpha: 1)])
+            ctx.textPosition = CGPoint(x: x, y: CGFloat(h) - top - 14)
+            CTLineDraw(CTLineCreateWithAttributedString(attr), ctx)
+        }
+        for i in 0..<40 { text("    int value\(i) = compute(nums[\(i)]) + offset;", 60, CGFloat(40 + i * 20)) }
+        text(timerTick ? "18:39 left" : "18:40 left", 1780, 10)
+        let caretX = CGFloat(60 + 8 * (extraWord == nil ? 10 : 11 + extraWord!.count))
+        if let word = extraWord { text("    return " + word, 60, CGFloat(40 + 41 * 20)) }
+        if caretOn { ctx.setFillColor(red: 0, green: 0, blue: 0, alpha: 1); ctx.fill(CGRect(x: caretX, y: CGFloat(h - (40 + 41 * 20) - 16), width: 2, height: 16)) }
+        return ctx.makeImage()
+    }
+    if let sentImg = editor(caretOn: true, extraWord: nil, timerTick: false),
+       let blinkImg = editor(caretOn: false, extraWord: nil, timerTick: true),
+       let wordImg = editor(caretOn: true, extraWord: "best", timerTick: false),
+       let lineImg = editor(caretOn: false, extraWord: "x", timerTick: true) {
+        let sent = ScreenPrint.fine(sentImg)
+        check(sent.count == cells && sent.allSatisfy { $0 < 64 }, "key read: a capture gives a 64 by 36 fingerprint in 64 greys")
+        check(ScreenPrint.sameScreenClosely(sent, ScreenPrint.fine(blinkImg)), "key read on real pixels: the caret blinking off and the timer ticking still reuse the view")
+        check(!ScreenPrint.sameScreenClosely(sent, ScreenPrint.fine(wordImg)), "key read on real pixels: one short word typed is a new screen")
+        check(!ScreenPrint.sameScreenClosely(sent, ScreenPrint.fine(lineImg)), "key read on real pixels: a short new line, caret off and timer ticking, is a new screen")
+        check(MainViewModelStandIn.coarseMissesTypedWord(sentImg, wordImg), "key read on real pixels: the coarse signature alone would have reused the view (why the fine one exists)")
+    } else { check(false, "key read: could not draw the test editor") }
+
+    // Fresh: the id held is not used while the newest view of a changed screen is still going up (Windows fix 6).
+    check(!ScreenPrint.heldIdShowsNewestCapture(newestCapture: 7, newestUploaded: 6), "key read: while the newest view is still going up, the id held is not used")
+    check(ScreenPrint.heldIdShowsNewestCapture(newestCapture: 7, newestUploaded: 7), "key read: once it is up, it is")
+
+    // The key read asks the fine check before it hands out any id, and a changed screen never falls back to the ids held.
+    let vmSource = screenVmSource
+    if vmSource.isEmpty {
+        print("skip  the view model source was not given; the key read order check is not run")
+    } else {
+        let start = vmSource.range(of: "private func _doScreenCapture(")
+        let gate = vmSource.range(of: "ScreenPrint.sameScreenClosely(prints.1, preparedFine)")
+        let firstIds = vmSource.range(of: "imageIds = checked == nil ? usableImageIds(matching: signature) : nil")
+        check(start != nil && gate != nil && firstIds != nil && start!.lowerBound < gate!.lowerBound && gate!.lowerBound < firstIds!.lowerBound,
+              "key read: the fine check comes before any held id is handed out")
+        check(vmSource.components(separatedBy: "checked == nil ? usableImageIds(matching: signature) : nil").count == 3,
+              "key read: neither the words nor the picture path uses the ids held once the screen was found changed")
+        check(vmSource.contains("preparedFine = fine") && vmSource.contains("uploadedCaptureSerial = max(uploadedCaptureSerial, serial)"),
+              "key read: each upload keeps its fine fingerprint and capture number")
+    }
+}
+
+/// The coarse 16 by 16 signature, as MainViewModel.coarseSignature computes it (the view model is not in this build).
+enum MainViewModelStandIn {
+    static func coarse(_ src: CGImage) -> [UInt8] {
+        let n = 16
+        var pixels = [UInt8](repeating: 0, count: n * n)
+        let ok: Bool = pixels.withUnsafeMutableBytes { buf in
+            guard let ctx = CGContext(data: buf.baseAddress, width: n, height: n, bitsPerComponent: 8, bytesPerRow: n,
+                                      space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue) else { return false }
+            ctx.draw(src, in: CGRect(x: 0, y: 0, width: n, height: n)); return true
+        }
+        return ok ? pixels.map { $0 >> 4 } : []
+    }
+    static func coarseMissesTypedWord(_ a: CGImage, _ b: CGImage) -> Bool {
+        let x = coarse(a), y = coarse(b)
+        guard !x.isEmpty, x.count == y.count else { return false }
+        return zip(x, y).filter { abs(Int($0) - Int($1)) > 1 }.count <= 6
+    }
 }
 print("RESULT: \(passed) passed, \(failed) failed")
 exit(failed == 0 ? 0 : 1)

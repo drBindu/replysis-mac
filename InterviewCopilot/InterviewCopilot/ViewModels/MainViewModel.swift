@@ -2098,7 +2098,7 @@ class MainViewModel {
         capturingWholeScreen = wholeScreen
         isScreenAnalyzing = true; isProcessing = true; startBusyWatchdog(); updateMicUI()
 
-        Task { await _doScreenCapture(label: wholeScreen ? "MAIN SCREEN" : "THIS SCREEN") }
+        Task { await _doScreenCapture(label: wholeScreen ? "MAIN SCREEN" : "THIS SCREEN", keyRead: wholeScreen) }
     }
 
     // Arms screen answers. While armed and listening, the screen is prepared every 2 seconds
@@ -2129,7 +2129,9 @@ class MainViewModel {
         }
     }
 
-    private func _doScreenCapture(label: String, question: String = "") async {
+    /// - Parameter keyRead: a screen key that reads the whole screen (F9, as Windows' F8). It may answer from the view
+    ///   already sent ahead, but only when a fine fingerprint shows the screen has not changed since (see ScreenPrint).
+    private func _doScreenCapture(label: String, question: String = "", keyRead: Bool = false) async {
         let askedAt = Date()
         // A question about the screen takes the line: a picture still going up stops, so the question has the connection.
         NetworkClient.shared.dropEarlyUploadForQuestion()
@@ -2151,12 +2153,42 @@ class MainViewModel {
         var imageIds: [String]?
         var signature: [UInt8] = []
 
-        if wordsLine {
+        // The view the screen was sent ahead as, when it still shows this screen. The server read it when it arrived, so the
+        // answer skips the read it would otherwise start now (Windows measured 1.0 to 1.6 s of every key press on a coding
+        // screen). Checked on a fresh capture with signatures only, no encode. The coarse signature alone let a key press
+        // answer from a view one typed word out of date; a changed screen is read fresh, never from the ids held.
+        var checked: CGImage?
+        var reusedAhead = false
+        if keyRead, capturingWholeScreen, pendingRegionRect == nil, preparedViewUsableForKey() {
+            let started = Date()
             guard let image = await captureCGImage() else { screenCaptureUnavailable(); return }
+            nonisolated(unsafe) let shot = image
+            let prints = await Self.offMain { (Self.coarseSignature(image: shot), ScreenPrint.fine(shot)) }
+            signature = prints.0
+            let ms = Int(Date().timeIntervalSince(started) * 1000)
+            let ahead = Int(Date().timeIntervalSince(preparedImageAt))
+            let diff = ScreenPrint.describeDifference(preparedFine, prints.1)
+            if ScreenPrint.sameScreenClosely(prints.1, preparedFine), preparedViewUsableForKey(), let id = preparedImageId {
+                imageIds = [id]
+                reusedAhead = true
+                // The server hands a view back once, so the id is spent here.
+                preparedImageId = nil; preparedSignature = []; preparedFine = []
+                recentShots.removeAll(); lastKeptSignature = []
+                dlog("SCREEN: key read: the screen matches the view sent ahead \(ahead)s ago; answering from it, no upload (\(ms)ms check; \(diff))", tag: "SCREEN")
+            } else {
+                checked = image
+                dlog("SCREEN: key read: the screen changed since the view sent ahead; reading it fresh (\(ms)ms check; \(diff))", tag: "SCREEN")
+            }
+        }
+
+        if reusedAhead {
+            // Nothing more to capture, read or encode.
+        } else if wordsLine {
+            guard let image = await checkedOrCapture(checked) else { screenCaptureUnavailable(); return }
             nonisolated(unsafe) let shot = image
             signature = await Self.offMain { Self.coarseSignature(image: shot) }
             // The words sent ahead, when the screen has not moved since they were read.
-            imageIds = usableImageIds(matching: signature)
+            imageIds = checked == nil ? usableImageIds(matching: signature) : nil
             if imageIds == nil {
                 let started = Date()
                 if let words = await Self.readWords(from: image) {
@@ -2173,19 +2205,19 @@ class MainViewModel {
             // only when the picture is what goes. Encoding first and decoding the PNG back to read its words
             // (twice: once for the signature, once for the reader) cost a whole screen's encode on every read.
             var raw: CGImage?
-            if capturingWholeScreen, pendingRegionRect == nil, let prepared = freshPreparedShot() {
+            if checked == nil, capturingWholeScreen, pendingRegionRect == nil, let prepared = freshPreparedShot() {
                 dlog("SCREEN: using the capture from \(Int(Date().timeIntervalSince(preparedShotDataAt) * 1000))ms ago; no capture wait", tag: "SCREEN")
                 imageData = prepared
                 signature = await Self.offMain { Self.coarseSignature(prepared) }
             } else {
-                guard let image = await captureCGImage() else { screenCaptureUnavailable(); return }
+                guard let image = await checkedOrCapture(checked) else { screenCaptureUnavailable(); return }
                 raw = image
                 nonisolated(unsafe) let shot = image
                 signature = await Self.offMain { Self.coarseSignature(image: shot) }
             }
             // When the picture went up while they were still speaking, the question carries its id and
-            // not two hundred kilobytes. Nil falls back to sending the bytes.
-            imageIds = usableImageIds(matching: signature)
+            // not two hundred kilobytes. Nil falls back to sending the bytes. Never after a key read found the screen changed.
+            imageIds = checked == nil ? usableImageIds(matching: signature) : nil
             // Nothing was sent ahead (Read screen, a screen that moved, an interview that has only just
             // begun). A picture sent now waits for the server to read it: 4 to 16 seconds on the live server,
             // against under one second for the same screen as words. So the words are read here and sent, and
@@ -2275,7 +2307,7 @@ class MainViewModel {
                     self.stopThinkingUI()
                     return
                 }
-                self.finishScreenAnswer(header: header, answer: final)
+                self.finishScreenAnswer(header: header, answer: final, raw: accumulated)
                 let wordsShown = ActivityLog.wordCount(final)
                 ActivityLog.record("answer_shown", ["ms_to_first_words": firstWordsMs, "ms_total": Int(Date().timeIntervalSince(askedAt) * 1000), "source": "screen", "words": wordsShown])
                 dlog("Screen analysis complete — \(final.count) chars", tag: "SCREEN")
@@ -2292,6 +2324,15 @@ class MainViewModel {
                 guard let self = self, self.answerStreamEpoch == epoch else { return }
                 dlog("Screen analysis error: \(err)", tag: "SCREEN")
                 self.returnToLive()   // a failed read is said where they are looking
+                // Whatever already arrived stays up. Replacing it with the error took away the part the candidate was already
+                // reading aloud, which a spoken answer that stops part way never does (Windows screen read fix 8).
+                let partial = accumulated.isEmpty ? "" : AnswerLayout.composeScreenAnswer(accumulated)
+                if !partial.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    self.aiAnswer = "\(header)\n\n\(partial)\n\n" + Self.screenAnswerStopped
+                    dlog("SCREEN: the answer stopped part way; the \(partial.count) characters that arrived stay up", tag: "SCREEN")
+                    self.stopThinkingUI()
+                    return
+                }
                 if err == "NO_CREDITS" {
                     // A screen read uses an answer too, so it says exactly the same thing.
                     self.showOutOfAnswers()
@@ -2349,7 +2390,7 @@ class MainViewModel {
     }
 
     /// A finished screen answer: kept in the answer history like every other, so ⌃⌥← and ⌃⌥→ reach older ones.
-    private func finishScreenAnswer(header: String, answer: String) {
+    private func finishScreenAnswer(header: String, answer: String, raw: String = "") {
         answerHistory.append(AnsweredTurn(question: header, answer: answer, at: Date()))
         if answerHistory.count > 60 { answerHistory.removeFirst() }
         if historyIndex != nil {
@@ -2360,10 +2401,15 @@ class MainViewModel {
         } else {
             aiAnswer = "\(header)\n\n\(answer)"
         }
-        PromptBuilder.shared.addToHistory(question: "Analyze what is on my screen", answer: answer)
+        // With its SCREEN NOTES, which the shown answer leaves out: they are written for the follow-up questions (Windows fix 5).
+        PromptBuilder.shared.addToHistory(question: "Analyze what is on my screen",
+                                          answer: AnswerLayout.screenAnswerForHistory(shown: answer, raw: raw))
         appendToSessionLog(q: "[Screen Analysis]", a: answer)
         stopThinkingUI()
     }
+
+    /// Said under a screen answer whose stream stopped part way, after the part that arrived.
+    static let screenAnswerStopped = "The rest of this answer did not arrive. Press F8 to read the screen again."
 
     /// Phrases the answer uses when it cannot see all of the question. NEED: is what the prompt asks for; the
     /// rest are what the model writes when it follows the spirit and not the letter.
@@ -2476,6 +2522,26 @@ class MainViewModel {
     private var preparedImageId: String?
     private var preparedImageAt: Date = .distantPast
     private var preparedSignature: [UInt8] = []
+    /// The fine fingerprint of the view behind preparedImageId (ScreenPrint), set with it.
+    private var preparedFine: [UInt8] = []
+    /// Which capture is newest, and which one the id held shows. They differ while the newest view of a changed screen is
+    /// still going up, or after its upload failed.
+    private var captureSerial = 0
+    private var uploadedCaptureSerial = 0
+
+    /// The capture a key read already took to compare with the view sent ahead, or a new one.
+    private func checkedOrCapture(_ checked: CGImage?) async -> CGImage? {
+        if let checked { return checked }
+        return await captureCGImage()
+    }
+
+    /// Whether a view sent ahead can answer a whole-screen key read before the screen itself is checked: watching is on, an
+    /// id is held with its fine fingerprint, it shows the newest capture, and the server still has it.
+    private func preparedViewUsableForKey() -> Bool {
+        isWatchMode && preparedImageId != nil && !preparedFine.isEmpty
+            && ScreenPrint.heldIdShowsNewestCapture(newestCapture: captureSerial, newestUploaded: uploadedCaptureSerial)
+            && Date().timeIntervalSince(preparedImageAt) < preparedImageLifetime
+    }
     private var preparingScreenshot = false
     /// The server holds a cached image for ninety seconds; stay well inside that.
     private let preparedImageLifetime: TimeInterval = 60
@@ -2540,12 +2606,15 @@ class MainViewModel {
         // difference is almost entirely scaling and encoding a screen nobody changed.
         // The 16x16 signature comes straight off the capture, so a still screen stops here.
         nonisolated(unsafe) let shot = image
-        let signature = await Self.offMain { Self.coarseSignature(image: shot) }
+        let prints = await Self.offMain { (Self.coarseSignature(image: shot), ScreenPrint.fine(shot)) }
+        let signature = prints.0, fine = prints.1
         if Self.signaturesMatch(signature, preparedSignature),
            Date().timeIntervalSince(preparedImageAt) < preparedImageLifetime, preparedImageId != nil {
             preparedShotDataAt = Date()   // the picture on hand still shows what is there
             return
         }
+        captureSerial += 1
+        let serial = captureSerial
 
         let id: String
         let heldBytes: Int
@@ -2585,6 +2654,8 @@ class MainViewModel {
         preparedImageId = id
         preparedImageAt = Date()
         preparedSignature = signature
+        preparedFine = fine
+        uploadedCaptureSerial = max(uploadedCaptureSerial, serial)
         // A moved page is a new view; the same view re-uploaded only replaces the newest.
         let entry = (id: id, bytes: heldBytes, at: Date())
         recentShots.removeAll { Date().timeIntervalSince($0.at) >= preparedImageLifetime }

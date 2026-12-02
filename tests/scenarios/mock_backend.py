@@ -194,6 +194,11 @@ class H(BaseHTTPRequestHandler):
                 def chunk(text):
                     self.wfile.write(("data: " + json.dumps({"choices": [{"delta": {"content": text}}]}) + "\n\n").encode()); self.wfile.flush()
                 if os.environ.get("MOCK_FIRST_DELAY"): time.sleep(float(os.environ["MOCK_FIRST_DELAY"]))   # a slow model: the app waits and thinks
+                # The real server reads a view sent ahead when it arrives (read=ahead) and anything sent with the question
+                # when the question comes (read=now, 1.0 to 1.6 s on a coding screen, Windows 2026-12-01). MOCK_READ_NOW_MS
+                # charges that read to every picture or text that came with the question and none to a view sent ahead.
+                if os.environ.get("MOCK_READ_NOW_MS") and any(k.startswith("inline") for k in kinds):
+                    time.sleep(float(os.environ["MOCK_READ_NOW_MS"]) / 1000)
                 # The usage chunk some providers send first: no "choices" at all.
                 self.wfile.write(b'data: {"usage":{"prompt_tokens":1}}\n\n'); self.wfile.flush()
                 time.sleep(0.12)
