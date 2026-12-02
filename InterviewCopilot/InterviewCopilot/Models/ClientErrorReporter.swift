@@ -51,6 +51,45 @@ enum ClientErrorReporter {
     static let speechWords = ["words were", "DEBUG", "FINAL", "PARTIAL", "segment", "said", "transcript", "text="]
     static let engineTailLength = 40
 
+    // ── What was heard so far, counted (Windows overnight round 8, 2026-11-29) ───────────────────
+    // The engine prints a mic level several times a second, and every "nothing heard" report from customers was 40 of these and
+    // nothing else, so none said whether speech recognition was online or had returned anything. Mic levels, recognised pieces
+    // (their length only, never the words) and turns are counted into one line instead, and the counts start again with the engine.
+    struct HeardCounts: Equatable {
+        var micLoud = 0, micQuiet = 0, micLoudest = 0, micLast = 0, partials = 0, finals = 0, turns = 0
+
+        /// A mic level, a recognised piece or a turn is counted, and true so it is not kept as a line. A new engine starts the
+        /// counts again (and the line itself is still kept).
+        mutating func note(_ line: String) -> Bool {
+            if line.hasPrefix(">>> ENGINE BUILD:") { self = HeardCounts(); return false }
+            if let amp = Self.number(after: ">>> MIC SIGNAL DETECTED: amp=", in: line) {
+                micLoud += 1; micLoudest = max(micLoudest, amp); micLast = amp; return true
+            }
+            if let amp = Self.number(after: ">>> mic ambient amp=", in: line) {
+                micQuiet += 1; micLoudest = max(micLoudest, amp); micLast = amp; return true
+            }
+            if line.range(of: #"^>>> (?:FINAL|PARTIAL) received \(\d+ chars\)$"#, options: .regularExpression) != nil {
+                if line.hasPrefix(">>> FINAL") { finals += 1 } else { partials += 1 }
+                return true
+            }
+            if line.hasPrefix(">>> TURN CONF ") { turns += 1; return true }
+            return false
+        }
+
+        var summary: String {
+            ">>> HEARD SO FAR: mic loud \(micLoud) times, quiet \(micQuiet), loudest \(micLoudest), last \(micLast); "
+                + "\(partials) partial and \(finals) final transcripts, \(turns) turns"
+        }
+
+        private static func number(after prefix: String, in line: String) -> Int? {
+            guard line.hasPrefix(prefix) else { return nil }
+            return Int(line.dropFirst(prefix.count).prefix(while: { $0.isNumber }))
+        }
+    }
+
+    /// The kept lines and then the counts, the counts always last so the report says what was heard.
+    static func detailTail(_ kept: [String], _ counts: HeardCounts) -> [String] { kept + [counts.summary] }
+
     /// The line as it may be kept, or nil when it must not leave the computer.
     static func technicalLine(_ line: String) -> String? {
         guard line.hasPrefix(">>>") else { return nil }

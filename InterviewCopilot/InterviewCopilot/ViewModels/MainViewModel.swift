@@ -1286,7 +1286,12 @@ class MainViewModel {
         // a permission wall on their first question: without it we answer from what was
         // said, which is the answer the app gave before screen answers existed.
         let canReadScreen = CGPreflightScreenCaptureAccess() || DeveloperOverrides.screenImagePath != nil
-        let namesTheScreen = PromptBuilder.refersToScreen(q)
+        // A turn the app answers itself never reads the screen: "Can you see my screen now?" is a call check, "Let me share
+        // my screen" a hold, and "That's all from my side" after a screen answer a closing (Windows round 24). Each went down
+        // the screen path and cost a screen read.
+        let answeredHere = InstantReplies.holdResponse(q) != nil || PromptBuilder.shared.isGreetingOrSmallTalk(q)
+            || PromptBuilder.isInterviewEndStatement(q)
+        let namesTheScreen = PromptBuilder.refersToScreen(q) && !answeredHere
 
         // ASKED ABOUT THE SCREEN, AND WE CANNOT SEE IT.
         //
@@ -1309,7 +1314,7 @@ class MainViewModel {
             return
         }
         let inheritsScreen = lastAnswerUsedScreen && screenFollowUpBudget > 0
-            && !PromptBuilder.isPersonalQuestion(q)
+            && !PromptBuilder.isPersonalQuestion(q) && !answeredHere
         let aboutTheScreen = isWatchMode && canReadScreen && (namesTheScreen || inheritsScreen)
         if namesTheScreen && isWatchMode && canReadScreen {
             screenFollowUpBudget = maxScreenFollowUps       // refilled by an explicit ask
@@ -1373,8 +1378,11 @@ class MainViewModel {
         // Light up the STAR badge when this is a behavioral question
         if case .behavioral = qType { answerIsBehavioral = true } else { answerIsBehavioral = false }
 
-        if builder.isGreeting(q)  { finishAI(question: q, answer: builder.getGreetingResponse());  return }
-        if builder.isSmallTalk(q) { finishAI(question: q, answer: builder.getSmallTalkResponse()); return }
+        // Replies that fit what was said, calmly (Windows round 25).
+        if builder.isGreeting(q)  { finishAI(question: q, answer: InstantReplies.greetingResponse(said: q));  return }
+        if builder.isSmallTalk(q) { finishAI(question: q, answer: InstantReplies.smallTalkResponse(said: q)); return }
+        // Holds, acknowledgements and call checks: nothing to answer, so no request and no charge (Windows round 24).
+        if let reply = InstantReplies.holdResponse(q) { finishAI(question: q, answer: reply); return }
         // A repeat "any other questions?" or the final sign-off gets a short, human reply
         // instead of another invented question. The first invitation still reaches the model.
         // Same order as Windows. See PromptBuilder.closingResponse.
@@ -3797,6 +3805,16 @@ class MainViewModel {
             dlog("AUTO: dropped an opening greeting — asking '\(stripped.prefix(60))'", tag: "AUTO")
             text = stripped
         }
+        // "Can you hear me?", "Am I audible?", "Can you see my screen?": checking the call, never a question, whoever says it
+        // (Windows 2026-11-29). Stepped past so it cannot join the question that follows.
+        if InstantReplies.isWholeCallCheck(text) {
+            dlog("AUTO: a call check, not a question — not answering", tag: "AUTO")
+            ActivityLog.record("turn_ignored", ["why": "callcheck"])
+            consumedPrefix = engine.readLatestTxt()
+            pendingSpeechStartedAt = nil
+            transcript = ""
+            return
+        }
 
         // Reading the app's own answer back is not a new question. See isEchoOfPrevious —
         // from a real session, where the owner rehearsed aloud and was answered again,
@@ -3979,8 +3997,8 @@ class MainViewModel {
     /// the end of speech that follows finds only the rest of the candidate's talking.
     private func commitBeforeCandidateTail(_ question: String) {
         let q = AutoTurnDetector.stripLeadingPleasantries(AutoTurnDetector.collapseRepeats(question))
-        // Never answer a pleasantry early — the question it precedes is usually a second behind.
-        guard !PromptBuilder.shared.isGreetingOrSmallTalk(q) else { return }
+        // Never answer a pleasantry early — the question it precedes is usually a second behind. Nor a call check, ever.
+        guard !PromptBuilder.shared.isGreetingOrSmallTalk(q), !InstantReplies.isWholeCallCheck(q) else { return }
         guard !AutoTurnDetector.repeatsQuestion(q, lastAnsweredQuestion),
               !AutoTurnDetector.isEchoOfPrevious(q, lastQuestion: lastAnsweredQuestion,
                                                  lastAnswer: lastAnsweredAnswer) else { return }
@@ -4024,6 +4042,13 @@ class MainViewModel {
            Date().timeIntervalSince(lastAnsweredAt) < AutoTurnDetector.duplicateWindow,
            AutoTurnDetector.repeatsQuestion(asked, lastAnsweredQuestion) {
             dlog("AUTO: the question just answered, again — ignoring: '\(text.prefix(60))'", tag: "AUTO")
+            consumedPrefix = engine.readLatestTxt()
+            pendingSpeechStartedAt = nil
+            return
+        }
+        if InstantReplies.isWholeCallCheck(asked) {
+            dlog("AUTO: a call check, not a question — not answering", tag: "AUTO")
+            ActivityLog.record("turn_ignored", ["why": "callcheck"])
             consumedPrefix = engine.readLatestTxt()
             pendingSpeechStartedAt = nil
             return
@@ -6212,7 +6237,8 @@ class MainViewModel {
         let s = AnswerLayout.transformProseOnly(text) { prose in
             // Was `\*{1,3}([^*\n]+)\*{1,3}` — any paired asterisk, which shredded every line of code that
             // reached this path. See stripMarkdownPreservingCode.
-            var p = PromptBuilder.stripMarkdownPreservingCode(prose)
+            // List lines get a bullet, never a dash, before the emphasis rule eats a leading asterisk (Windows round 14).
+            var p = PromptBuilder.stripMarkdownPreservingCode(AnswerLayout.listBullets(prose))
             p = p.replacingOccurrences(of: " — ", with: ", ").replacingOccurrences(of: " – ", with: ", ")
                  .replacingOccurrences(of: "—", with: ", ").replacingOccurrences(of: "–", with: ", ")
             for f in ["Certainly! ","Absolutely! ","Of course! ","Great question! ","Sure! ",

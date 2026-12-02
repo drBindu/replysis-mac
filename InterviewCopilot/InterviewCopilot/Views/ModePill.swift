@@ -37,7 +37,7 @@ struct ModePill: View {
     // (Full window, Compact). No Pin on top: the window floats during an interview by itself.
     private var menu: some View {
         VStack(alignment: .leading, spacing: 0) {
-            heading("HOW IT ANSWERS")
+            heading("How it answers")
             row(icon: "bolt.fill", title: "Auto", subtitle: "Answers by itself", shortcut: "⌃⇧A", selected: vm.listeningMode == .auto) {
                 vm.setListeningMode(.auto)
             }
@@ -45,7 +45,7 @@ struct ModePill: View {
                 vm.setListeningMode(.manual)
             }
             line
-            heading("WINDOW")
+            heading("Window")
             row(icon: "rectangle.expand.vertical", title: "Full window", subtitle: "Back to the full Replysis window", shortcut: "⌃⇧C", selected: !inCompact) {
                 if inCompact { vm.toggleCamera() }
             }

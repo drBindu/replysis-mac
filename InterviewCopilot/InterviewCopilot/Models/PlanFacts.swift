@@ -63,7 +63,8 @@ enum PlanFacts {
     /// "12", or "1.5k" on the badge.
     static func answersShort(_ credits: Int) -> String {
         let a = answers(credits)
-        if a >= 1000 { return String(format: "%.1fk", Double(a) / 1000.0) }
+        // Owner decision 2026-12-01 (Windows c5b852a): rounded DOWN to a tenth, so 1,950 answers is "1.9k", never "2.0k".
+        if a >= 1000 { return String(format: "%.1fk", (Double(a / 100) / 10.0)) }
         return NumberFormatter.localizedString(from: NSNumber(value: a), number: .decimal)
     }
 
@@ -116,6 +117,10 @@ enum PlanFacts {
                 : "About \(n) answers left this month."
         }
         let cost = "Each answer or screen read uses one answer."
+        // The free plan's ceiling does not renew: reached, it is the end of the trial, as the banner says (Windows round 34).
+        if listeningLimitReached && freeTrial {
+            return "\(line)\n\(cost)\nYour free trial is over, so nothing more can be heard. Click for plans."
+        }
         return listeningLimitReached
             ? "\(line)\n\(cost)\nYou have reached this month's limit, so nothing more can be heard until it renews. Click for plans."
             : "\(line)\n\(cost)\nClick for plans."

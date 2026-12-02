@@ -1441,5 +1441,99 @@ do {
     check(ActivityLog.wordCount("I would use a hash map.\nThat is linear.") == 9, "diary: words are counted, only the number is kept")
 }
 
+
+// ── Windows MAC_CATCHUP 2026-11-29 to 2026-12-01 (UI, turns and reports) ─────────────────────────────────────────────
+// Owner decisions 2026-12-01: the badge rounds down; no answer count for paid plans; labels in normal case.
+check(PlanFacts.answersShort(1_950 * 5) == "1.9k" && PlanFacts.answersShort(1_999 * 5) == "1.9k" && PlanFacts.answersShort(1_000 * 5) == "1.0k",
+      "badge: thousands round down to a tenth, never past the real balance")
+check(PlanFacts.answersShort(999 * 5) == "999" && PlanFacts.answersShort(2_000 * 5) == "2.0k", "badge: under a thousand is the number; 2,000 is 2.0k")
+for plan in ["pro", "max", "lifetime", "practice", "team"] {
+    check(PlanFacts.allowanceText(plan: plan, signedIn: true).rangeOfCharacter(from: .decimalDigits) == nil, "credits window: no answer count for paid plan \(plan)")
+}
+check(QuestionKind.allCases.map(\.rawValue) == ["From screen", "Behavioural", "System design", "Coding", "General"], "Sessions tags in normal case")
+check(AnswerLayout.sentenceCase("TIME COMPLEXITY") == "Time complexity" && AnswerLayout.sentenceCase("SOLUTION") == "Solution"
+      && AnswerLayout.sentenceCase("SQL QUERY") == "SQL query", "answer headings in normal case, SQL kept")
+check(AnswerLayout.languageLabel("python") == "Python" && AnswerLayout.languageLabel("cpp") == "C++" && AnswerLayout.languageLabel("") == "Code"
+      && AnswerLayout.languageLabel("elixir") == "Elixir", "code panel language as a name, never capitals")
+// Round 34: a free account at its limit is told the trial is over; a paid plan keeps the monthly wording.
+check(PlanFacts.tooltip(credits: 0, freeTrial: true, listeningLimitReached: true).hasSuffix("Your free trial is over, so nothing more can be heard. Click for plans.")
+      && !PlanFacts.tooltip(credits: 0, freeTrial: true, listeningLimitReached: true).contains("this month"), "tooltip: free account at its limit, trial is over")
+check(PlanFacts.tooltip(credits: 40, freeTrial: false, listeningLimitReached: true).contains("until it renews"), "tooltip: paid plan at its limit keeps the monthly wording")
+// Round 14: MORE TO SAY and other list lines show bullets, never dashes; code and in-sentence hyphens untouched.
+check(AnswerLayout.listBullets("- one\n* two\n+ three\n  - nested") == "\u{2022} one\n\u{2022} two\n\u{2022} three\n  \u{2022} nested", "list lines: -, * and + become bullets")
+check(AnswerLayout.listBullets("A well-known fix, 5 - 3 is 2.") == "A well-known fix, 5 - 3 is 2.", "list lines: a hyphen or minus inside a sentence is untouched")
+check(AnswerLayout.transformProseOnly("- point\n```python\n- x\n```", AnswerLayout.listBullets) == "\u{2022} point\n```python\n- x\n```", "list lines: code keeps its dashes")
+check(AnswerLayout.depthBullets("+ extra point") == "\u{2022} extra point", "MORE TO SAY: a + line is a bullet too")
+// Round 15: the compact view keeps the gap between spoken paragraphs when the answer has bullets.
+check(AnswerLayout.split("First paragraph.\n\nSecond paragraph.\n\u{2022} a\n\u{2022} b").prose == "First paragraph.\n\nSecond paragraph.\n\u{2022} a\n\u{2022} b",
+      "compact: paragraphs keep their blank line, bullets sit together")
+// Round 35: past sessions keep code answers as they were written.
+let codeSession = "Q: Write a function\nA: Here it is.\n```python\ndef f(x):\n    if x:\n\n        return 1\n```\n\nQ: Next?\nA: Yes.\n"
+let codePairs = SessionInsights.pairs(in: codeSession)
+check(codePairs.count == 2 && codePairs[0].answer.contains("def f(x):\n    if x:\n\n        return 1"), "past sessions: code keeps its indentation and blank lines")
+// 2026-11-29: call checks are never answered, whoever says them; a question after one still is.
+for callCheck in ["Can you hear me?", "Hello, can you hear me now?", "Am I audible?", "Can you see my screen?", "Is my audio okay?", "You're on mute.",
+                  "Can everyone hear me?", "Hi, am I clear?", "Are you able to hear me?", "Could you hear me okay?", "Is my voice clear sir?",
+                  "Can you hear me? Great."] {
+    check(InstantReplies.isWholeCallCheck(AutoTurnDetector.stripLeadingPleasantries(callCheck)), "call check is not answered: \(callCheck)")
+}
+check(AutoTurnDetector.stripLeadingPleasantries("Can you hear me? Great. Tell me about yourself.") == "Tell me about yourself.", "a question after a call check is still answered")
+check(!InstantReplies.isWholeCallCheck("Can you hear me? Great. Tell me about yourself."), "a call check in front of a question does not stop it")
+for real in ["Can you see yourself in this role?", "Can you hear the difference between latency and throughput?", "Do you see any risk in that design?",
+             "Is my understanding of your resume correct?"] {
+    check(!InstantReplies.isWholeCallCheck(real) && AutoTurnDetector.isLikelyCompleteQuestion(real), "a real question that sounds similar is answered: \(real)")
+}
+// Round 24: holds, acknowledgements and call checks get an instant reply, no request and no charge.
+for hold in ["Give me a moment.", "Hold on a second.", "Let me check something.", "I'm just taking notes.", "Let me share my screen.", "Okay, bear with me.", "Just a second."] {
+    check(InstantReplies.holdResponse(hold) == "Sure, take your time.", "'\(hold)' gets a short reply at once")
+}
+for ack in ["Got it.", "Okay, interesting.", "Right, makes sense."] {
+    check((InstantReplies.holdResponse(ack) ?? "x".padding(toLength: 30, withPad: "x", startingAt: 0)).count < 20, "'\(ack)' gets a short reply at once")
+}
+check(InstantReplies.holdResponse("Can you see my screen now?") == "Yes, I can see your screen.", "'Can you see my screen now?' is never answered no")
+check(InstantReplies.holdResponse("Can you hear me?") == "Yes, I can hear you clearly.", "'Can you hear me?' gets yes")
+check(InstantReplies.holdResponse("Thank you.") == "Thank you.", "a plain thank-you is thanked back")
+for real in ["Give me a moment. How does Kafka guarantee ordering?", "Got it. Tell me about your last project.", "Let me check, what is your notice period?",
+             "Can you see the bug in this code?", "Let me share my screen, then walk me through this function.", "What is Kafka?"] {
+    check(InstantReplies.holdResponse(real) == nil, "'\(real)' still goes to the model")
+}
+// Round 25: the built-in greeting and small talk replies fit what was said, calmly.
+let pleasantries: [(String, String)] = [
+    ("Hi, how are you?", "I'm doing well, thank you. How are you?"), ("How's it going?", "I'm doing well, thank you. How are you?"),
+    ("Nice to meet you.", "Nice to meet you too."), ("Pleasure to meet you.", "Nice to meet you too."), ("Thanks for coming.", "Thank you for having me."),
+    ("Good to see you.", "Good to see you too."), ("How was your day?", "It's been good, thank you. How about yours?"),
+    ("Hope you're doing well.", "I am, thank you. I hope you are too."), ("Good morning.", "Good morning, thank you for having me."),
+    ("Good evening!", "Good evening, thank you for having me."), ("Hello.", "Hi, thank you for having me."),
+]
+for (said, expect) in pleasantries {
+    let got = builder.isGreeting(said) ? InstantReplies.greetingResponse(said: said)
+        : builder.isSmallTalk(said) ? InstantReplies.smallTalkResponse(said: said) : "(not a pleasantry)"
+    check(got == expect && !got.contains("!") && !got.lowercased().contains("excited") && !got.hasPrefix("Hey"), "'\(said)' gets '\(expect)' (got '\(got)')")
+}
+// Round 23: "That's all from my side" ends the interview with the thank-you, unless something follows.
+for done in ["That's all from my side.", "That's it from my end.", "Nothing more from my side.", "Those were all my questions.", "That's all I had.",
+             "We are done for today.", "Thank you, that's all.", "Okay, that's it from my side, thank you."] {
+    check(PromptBuilder.isInterviewEndStatement(done) && builder.closingResponse(to: done) != nil, "'\(done)' ends the interview and gets the thank-you at once")
+}
+for more in ["That's all from my side. Do you have any questions for me?", "That's all from my side on Kafka. Now tell me about your project.",
+             "That's all I had on design, so let's move on to coding.", "Is that all you know about Docker?", "Yes, that's it, exactly."] {
+    check(!PromptBuilder.isInterviewEndStatement(more), "'\(more)' carries on")
+}
+// Diary: turn_ignored why=unclear at most once a minute, keyed by its why so why=callcheck is never held back.
+check(ActivityLog.throttleKey("turn_ignored", ["why": "unclear"]) == "turn_ignored:unclear" && ActivityLog.throttleKey("turn_ignored", ["why": "callcheck"]) == nil
+      && ActivityLog.throttleKey("speech_dropped", ["why": "offline"]) == "speech_dropped", "diary: turn_ignored unclear has its own minute, callcheck none")
+check(!ActivityLog.mayRecord("turn_ignored:unclear", at: 30_000, last: ["turn_ignored:unclear": 0]) && ActivityLog.mayRecord("turn_ignored:unclear", at: 61_000, last: ["turn_ignored:unclear": 0]),
+      "diary: turn_ignored unclear at most once a minute")
+check(ActivityLog.cleanProps(["why": "callcheck"]).count == 1 && ActivityLog.cleanProps(["why": "unclear"]).count == 1, "diary: the why values are fixed labels")
+// Overnight round 8: problem reports say whether speech recognition was working.
+var heard = ClientErrorReporter.HeardCounts()
+let heardLines = [">>> MIC SIGNAL DETECTED: amp=900", ">>> mic ambient amp=120 (below 400 threshold)", ">>> MIC SIGNAL DETECTED: amp=1500",
+                  ">>> PARTIAL received (12 chars)", ">>> FINAL received (30 chars)", ">>> TURN CONF 0.91 words=6 src=interviewer"]
+check(heardLines.allSatisfy { heard.note($0) }, "reports: mic levels, recognised pieces and turns are counted, not kept")
+check(heard.summary == ">>> HEARD SO FAR: mic loud 2 times, quiet 1, loudest 1500, last 1500; 1 partial and 1 final transcripts, 1 turns", "reports: the heard so far line (\(heard.summary))")
+check(!heard.note(">>> STATUS: ONLINE") && ClientErrorReporter.technicalLine(">>> STATUS: ONLINE") != nil, "reports: STATUS lines are kept")
+check(!heard.note(">>> ENGINE BUILD: abc") && heard == ClientErrorReporter.HeardCounts(), "reports: a new engine starts the counts again")
+check(ClientErrorReporter.detailTail([">>> STATUS: ONLINE"], heard).last?.hasPrefix(">>> HEARD SO FAR") == true, "reports: every report ends on the heard so far line")
+
 print("RESULT: \(passed) passed, \(failed) failed")
 exit(failed == 0 ? 0 : 1)

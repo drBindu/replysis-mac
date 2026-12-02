@@ -5,7 +5,7 @@ SRC="$ROOT/InterviewCopilot/InterviewCopilot/Models"
 BUILD="$(mktemp -d /private/tmp/replysis-regression.XXXXXX)"
 trap 'rm -rf "$BUILD"' EXIT
 xcrun swiftc -module-cache-path "$BUILD/cache" \
-  "$SRC/AutoTurnDetector.swift" "$SRC/PromptBuilder.swift" "$SRC/PlanFacts.swift" "$SRC/ListeningProblems.swift" "$SRC/RecoveryPolicy.swift" "$SRC/Gzip.swift" "$SRC/TranscriptTyping.swift" "$SRC/VocabTerms.swift" "$SRC/AccountScope.swift" "$SRC/SessionInsights.swift" "$SRC/UplinkGovernor.swift" "$SRC/OcrLayout.swift" "$SRC/AnswerClosers.swift" "$SRC/AnswerLayout.swift" "$SRC/CaptureTarget.swift" "$SRC/Clipboard.swift" "$SRC/ScreenOcr.swift" "$SRC/OAuthLoopback.swift" "$SRC/ClosingMarker.swift" "$SRC/AppIdentity.swift" "$SRC/PresencePing.swift" "$SRC/ClientErrorReporter.swift" "$SRC/ScreeningOptions.swift" "$SRC/MinutesBalance.swift" \
+  "$SRC/AutoTurnDetector.swift" "$SRC/InstantReplies.swift" "$SRC/PromptBuilder.swift" "$SRC/PlanFacts.swift" "$SRC/ListeningProblems.swift" "$SRC/RecoveryPolicy.swift" "$SRC/Gzip.swift" "$SRC/TranscriptTyping.swift" "$SRC/VocabTerms.swift" "$SRC/AccountScope.swift" "$SRC/SessionInsights.swift" "$SRC/UplinkGovernor.swift" "$SRC/OcrLayout.swift" "$SRC/AnswerClosers.swift" "$SRC/AnswerLayout.swift" "$SRC/CaptureTarget.swift" "$SRC/Clipboard.swift" "$SRC/ScreenOcr.swift" "$SRC/OAuthLoopback.swift" "$SRC/ClosingMarker.swift" "$SRC/AppIdentity.swift" "$SRC/PresencePing.swift" "$SRC/ClientErrorReporter.swift" "$SRC/ScreeningOptions.swift" "$SRC/MinutesBalance.swift" \
   "$SRC/GlobalHotkey.swift" "$SRC/AppNotifications.swift" \
   "$SRC/AudioInputRoute.swift" "$SRC/StealthSelfTestRules.swift" "$SRC/ListeningMode.swift" "$SRC/ResumeParser.swift" "$SRC/SignInMessages.swift" "$SRC/UpdateNoticeRules.swift" "$SRC/LanguageRules.swift" "$SRC/ActivityLog.swift" "$SRC/FreezeRules.swift" "$SRC/DeveloperOverrides.swift" \
   "$ROOT/tools/regression/main.swift" -o "$BUILD/regressions"
@@ -127,3 +127,20 @@ echo "COMPACT CHECK: the compact bar gets the view model"
 if grep -lE 'Application Support' "$ROOT"/tests/scenarios/*.sh "$ROOT"/tests/scenarios/*.py 2>/dev/null | grep -q .; then
   echo "DATA CHECK FAILED: a test script names the real Application Support folder:"; grep -lE 'Application Support' "$ROOT"/tests/scenarios/*.sh "$ROOT"/tests/scenarios/*.py; exit 1; fi
 echo "DATA CHECK: no test script names the real data folder; every Debug test run gets its own"
+# Labels in normal case, not capitals (owner, 2026-12-01; Windows 2d5fe7b). The status beside the mic (READY, LISTENING ...) is in the
+# locked top bar and stays; MORE TO SAY stays as Windows keeps it.
+CAPS=$(grep -rnE 'Text\("[A-Z][A-Z ,]{3,}"\)|settingsSection\("[A-Z][A-Z ]{3,}"\)|heading\("[A-Z][A-Z ]{3,}"\)|setupFieldLabel\("[A-Z][A-Z ]{3,}"\)|setupChoiceGroup\("[A-Z][A-Z ]{3,}"\)|\.uppercased\(\)\)' "$VIEWS" \
+  | grep -vE '"MORE TO SAY"|"YOUR INTERVIEW, IN FOCUS"|"STAR"|codeTitles.contains' || true)
+if [ -n "$CAPS" ]; then echo "LABEL CHECK FAILED: a label in capitals:"; echo "$CAPS" | cut -c1-200; exit 1; fi
+echo "LABEL CHECK: labels in normal case"
+
+# Call checks are never answered in Auto, and holds, acknowledgements and call checks get an instant reply with no request
+# (Windows 2026-11-29 and round 24); the engine's dropped unclear speech reaches the diary (2026-11-29).
+[ "$(grep -c 'InstantReplies.isWholeCallCheck' "$VM")" -ge 3 ] && grep -q '"turn_ignored", \["why": "callcheck"\]' "$VM" || { echo "CALL CHECK FAILED: Auto can answer a call check"; exit 1; }
+grep -q 'if let reply = InstantReplies.holdResponse(q) { finishAI(question: q, answer: reply); return }' "$VM" || { echo "CALL CHECK FAILED: a hold is sent to the model"; exit 1; }
+grep -q 'InstantReplies.greetingResponse(said: q)' "$VM" && grep -q 'InstantReplies.smallTalkResponse(said: q)' "$VM" || { echo "CALL CHECK FAILED: one canned line answers every pleasantry"; exit 1; }
+grep -q '">>> TURN DROPPED"' "$SRC/SpeechmaticsEngine.swift" && grep -q '"turn_ignored", \["why": "unclear"\]' "$SRC/SpeechmaticsEngine.swift" || { echo "CALL CHECK FAILED: dropped unclear speech is not in the diary"; exit 1; }
+grep -q 'ClientErrorReporter.resetHeardCounts()' "$SRC/SpeechmaticsEngine.swift" && grep -q 'detailTail(engineTail, heard)' "$SRC/ClientErrorReporterSend.swift" || { echo "REPORT CHECK FAILED: problem reports do not say what was heard"; exit 1; }
+grep -q 'AnswerLayout.listBullets(prose)' "$VM" || { echo "BULLET CHECK FAILED: spoken list lines can show dashes"; exit 1; }
+echo "CALL CHECK: call checks never answered, holds and pleasantries answered at once, unclear speech and heard counts reported"
+grep -q "let namesTheScreen = PromptBuilder.refersToScreen(q) \&\& !answeredHere" "$VM" || { echo "CALL CHECK FAILED: a call check or hold can read the screen"; exit 1; }

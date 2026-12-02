@@ -269,6 +269,47 @@ enum AnswerLayout {
         return [note, prose].filter { !$0.isEmpty }.joined(separator: "\n\n")
     }
 
+    // MARK: - Labels in normal case (owner decision 2026-12-01, Windows 2d5fe7b)
+
+    /// A heading the model wrote in capitals ("TIME COMPLEXITY") shown in normal case ("Time complexity"). Short
+    /// all-capital words such as SQL or API stay as they are.
+    static func sentenceCase(_ title: String) -> String {
+        let t = title.trimmingCharacters(in: .whitespaces)
+        guard !t.isEmpty else { return t }
+        let words = t.split(separator: " ", omittingEmptySubsequences: true).map(String.init)
+        let keep: Set<String> = ["SQL", "API", "APIS", "AI", "UI", "DB", "OOP", "SOLID", "STAR", "REST", "HTTP", "CPU", "I/O", "IO", "ID"]
+        var out: [String] = []
+        for (i, w) in words.enumerated() {
+            if keep.contains(w.uppercased()) && w == w.uppercased() { out.append(w); continue }
+            let lower = w.lowercased()
+            out.append(i == 0 ? lower.prefix(1).uppercased() + lower.dropFirst() : lower)
+        }
+        return out.joined(separator: " ")
+    }
+
+    /// The code panel's language as a name ("python" is "Python", "cpp" is "C++"), never in capitals.
+    static func languageLabel(_ fence: String) -> String {
+        let l = fence.trimmingCharacters(in: .whitespaces).lowercased()
+        let names: [String: String] = [
+            "python": "Python", "py": "Python", "javascript": "JavaScript", "js": "JavaScript", "typescript": "TypeScript",
+            "ts": "TypeScript", "java": "Java", "sql": "SQL", "cpp": "C++", "c++": "C++", "c": "C", "csharp": "C#", "cs": "C#",
+            "c#": "C#", "go": "Go", "golang": "Go", "swift": "Swift", "kotlin": "Kotlin", "rust": "Rust", "ruby": "Ruby",
+            "php": "PHP", "bash": "Bash", "sh": "Shell", "shell": "Shell", "html": "HTML", "css": "CSS", "json": "JSON",
+            "yaml": "YAML", "scala": "Scala", "r": "R",
+        ]
+        if let n = names[l] { return n }
+        return l.isEmpty ? "Code" : l.prefix(1).uppercased() + l.dropFirst()
+    }
+
+    // MARK: - List lines (Windows round 14)
+
+    /// A list line's leading "-", "*" or "+" becomes "• ". The model began 480 of 525 MORE TO SAY lines with "- " whatever
+    /// the prompt said, a column of dashes that reads as machine-made. Run on prose only (transformProseOnly) and before the
+    /// emphasis rule, which would otherwise eat a leading asterisk; a hyphen or minus inside a sentence is untouched.
+    static func listBullets(_ prose: String) -> String {
+        prose.replacingOccurrences(of: #"(?m)^([ \t]*)[-*+][ \t]+(?=\S)"#, with: "$1\u{2022} ", options: .regularExpression)
+    }
+
     // MARK: - Small helpers
 
     private static func replace(_ re: NSRegularExpression, in s: String, with template: String) -> String {
@@ -300,7 +341,7 @@ enum AnswerLayout {
             if inFence { out.append(trimEnd(raw)); continue }
             var line = PromptBuilder.stripMarkdownPreservingCode(trimmed)
             if line.isEmpty { continue }
-            for marker in ["- ", "* ", "• ", "•", "– "] where line.hasPrefix(marker) {
+            for marker in ["- ", "* ", "+ ", "• ", "•", "– "] where line.hasPrefix(marker) {
                 line = String(line.dropFirst(marker.count)).trimmingCharacters(in: .whitespaces)
                 break
             }

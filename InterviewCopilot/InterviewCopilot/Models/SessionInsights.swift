@@ -8,11 +8,11 @@ import Foundation
 // The kind is guessed from cue words, so it is a hint, never a promise.
 // ══════════════════════════════════════════════════════════════════════════
 enum QuestionKind: String, CaseIterable {
-    case fromScreen = "FROM SCREEN"
-    case behavioural = "BEHAVIOURAL"
-    case systemDesign = "SYSTEM DESIGN"
-    case coding = "CODING"
-    case general = "GENERAL"
+    case fromScreen = "From screen"
+    case behavioural = "Behavioural"
+    case systemDesign = "System design"
+    case coding = "Coding"
+    case general = "General"
 }
 
 struct QAPair: Identifiable, Equatable {

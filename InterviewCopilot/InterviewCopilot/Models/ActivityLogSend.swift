@@ -34,8 +34,10 @@ extension ActivityLog {
         let t = Int64((Date().timeIntervalSince1970 * 1000).rounded())
         let clean = cleanProps(props)
         queue.async {
-            guard mayRecord(event, at: t, last: lastRecorded) else { return }
-            if onceAMinute.contains(event) { lastRecorded[event] = t }
+            if let key = throttleKey(event, clean) {
+                guard mayRecord(key, at: t, last: lastRecorded) else { return }
+                lastRecorded[key] = t
+            }
             guard var e = makeEvent(name: event, props: clean, t: t, uid: userId, sessionId: sessionId, version: version) else { return }
             e[seqKey] = nextSeq; nextSeq += 1
             pending = trimmed(pending + [e])
