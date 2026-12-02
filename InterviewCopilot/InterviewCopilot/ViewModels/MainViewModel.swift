@@ -1956,6 +1956,11 @@ class MainViewModel {
         }
     }
 
+    /// How many times answerEpoch moved only because the answer history was browsed.
+    private var historyEpochBumps = 0
+    /// answerEpoch without the history browsing: it moves only when an answer is replaced, so a stream checks this.
+    var answerStreamEpoch: Int { answerEpoch - historyEpochBumps }
+
     func returnToLive() {
         guard historyIndex != nil else { return }
         historyIndex = nil
@@ -1964,6 +1969,7 @@ class MainViewModel {
         aiAnswer = liveAnswer
         transcript = liveTranscript
         answerEpoch += 1          // scroll back to the top of the live answer
+        historyEpochBumps += 1    // moving through the history is not a new answer: streams carry on
         dlog("HISTORY: back to the live answer", tag: "HISTORY")
     }
 
@@ -1973,6 +1979,7 @@ class MainViewModel {
         transcript = turn.question
         aiAnswer = turn.answer
         answerEpoch += 1
+        historyEpochBumps += 1
         dlog("HISTORY: showing answer \(i + 1) of \(answerHistory.count)", tag: "HISTORY")
     }
 
@@ -2171,7 +2178,10 @@ class MainViewModel {
         showThinking = true
         var accumulated = ""; var tokenCount = 0
         var firstWordsMs = -1
-        let epoch = answerEpoch   // ignore stale callbacks if the answer is replaced
+        // Ignore stale callbacks if the answer is replaced (Clear, New, a mode change, another read). Looking at an
+        // older answer (⌃⌥← / ⌃⌥→) does not replace it: that used to drop the read mid-stream, leave the app busy
+        // so the next F8 or F9 did nothing for 45 seconds, and lose an answer the server had already charged for.
+        let epoch = answerStreamEpoch
         _ = label
 
         let requestAt = Date()
@@ -2186,7 +2196,7 @@ class MainViewModel {
             imageIds: imageIds,
             screenText: screenWords,
             onToken: { [weak self] token in
-                guard let self = self, self.answerEpoch == epoch else { return }
+                guard let self = self, self.answerStreamEpoch == epoch else { return }
                 accumulated += token; tokenCount += 1
                 if tokenCount == 1 {
                     self.showThinking = false
@@ -2198,13 +2208,16 @@ class MainViewModel {
                 // shows while it streams is cleaned with the same pipeline the finished answer gets, so
                 // headings and fences never show raw and then jump into place at the end.
                 if tokenCount <= 3 || tokenCount % 3 == 0 || token.contains("\n") {
-                    self.aiAnswer = "\(header)\n\n\(AnswerLayout.composeScreenAnswer(accumulated))"
+                    let shown = "\(header)\n\n\(AnswerLayout.composeScreenAnswer(accumulated))"
+                    // While an older answer is being read the new one fills in underneath, one ⌃⌥→ away.
+                    if self.historyIndex != nil { self.liveAnswer = shown } else { self.aiAnswer = shown }
                 }
             },
             onDone: { [weak self] in
-                guard let self = self, self.answerEpoch == epoch else { return }
+                guard let self = self, self.answerStreamEpoch == epoch else { return }
                 let final = AnswerLayout.composeScreenAnswer(accumulated)
                 guard !final.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                    self.returnToLive()
                     self.aiAnswer = "Screen AI returned no answer. Please try again."
                     self.stopThinkingUI()
                     return
@@ -2223,8 +2236,9 @@ class MainViewModel {
                 Task { [weak self] in await self?.fetchCredits() }
             },
             onError: { [weak self] err in
-                guard let self = self, self.answerEpoch == epoch else { return }
+                guard let self = self, self.answerStreamEpoch == epoch else { return }
                 dlog("Screen analysis error: \(err)", tag: "SCREEN")
+                self.returnToLive()   // a failed read is said where they are looking
                 if err == "NO_CREDITS" {
                     // A screen read uses an answer too, so it says exactly the same thing.
                     self.showOutOfAnswers()
@@ -2285,7 +2299,14 @@ class MainViewModel {
     private func finishScreenAnswer(header: String, answer: String) {
         answerHistory.append(AnsweredTurn(question: header, answer: answer, at: Date()))
         if answerHistory.count > 60 { answerHistory.removeFirst() }
-        aiAnswer = "\(header)\n\n\(answer)"
+        if historyIndex != nil {
+            // Reading an older answer is not interrupted, the same as a spoken answer (finishAI).
+            liveAnswer = "\(header)\n\n\(answer)"
+            newerAnswerWaiting = true
+            newerAnswerCount += 1
+        } else {
+            aiAnswer = "\(header)\n\n\(answer)"
+        }
         PromptBuilder.shared.addToHistory(question: "Analyze what is on my screen", answer: answer)
         appendToSessionLog(q: "[Screen Analysis]", a: answer)
         stopThinkingUI()
