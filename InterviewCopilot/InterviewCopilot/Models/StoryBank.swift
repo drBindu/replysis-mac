@@ -43,7 +43,12 @@ enum StoryBank {
 
     /// Reads the saved stories and builds the index off the main thread, so the first question pays for nothing.
     static func load(completion: (@Sendable () -> Void)? = nil) {
-        DispatchQueue.global(qos: .utility).async {
+        DispatchQueue.global(qos: .utility).async { loadNow(); completion?() }
+    }
+
+    /// The same read, on the caller's thread (tests).
+    static func loadNow() {
+        do {
             var loaded: [Story] = []
             if let url = fileURL, FileManager.default.fileExists(atPath: url.path) {
                 do {
@@ -62,7 +67,6 @@ enum StoryBank {
             }
             apply(loaded, save: false)
             gate.lock(); isLoaded = true; gate.unlock()
-            completion?()
         }
     }
 

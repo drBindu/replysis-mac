@@ -20,6 +20,7 @@ struct MainView: View {
     @State private var resumeSaveTimer: Timer?
     @State private var resumeOpen = true   // false = collapsed to a compact "loaded" card
     @State private var showResumeLibrary = false
+    @State private var showStoryBank = false
     @FocusState private var focusedField: FocusField?
     @State private var jobSaveTimer: Timer?
     @State private var resumeParseError = ""
@@ -105,6 +106,7 @@ struct MainView: View {
         .sheet(isPresented: $showSettings)  { SettingsView() }
         .sheet(isPresented: Bindable(vm).sessionsOpen)  { SessionsView() }
         .sheet(isPresented: $showDebugLog)  { DebugLogView() }
+        .sheet(isPresented: $showStoryBank) { StoryBankView() }
         // First-run permission explainer (fixed-size sheet so it can never stretch the
         // window). Shown only when something is still undecided — see
         // MainViewModel.checkAndRequestPermissions. Blocks swipe-to-dismiss only until the
@@ -1902,6 +1904,16 @@ extension MainView {
                 setupSectionTitle("Upload your resume", "Answers use your real experience, projects and tools.")
                 resumeSetupCard
                 savedResumesButton
+                // "Your stories" under Resume, as Windows (2026-11-29 story bank).
+                Button(action: { showStoryBank = true }) {
+                    HStack(spacing: 6) {
+                        Image(systemName: "text.book.closed").font(.system(size: 11))
+                        Text("Your stories").font(.system(size: 12, weight: .medium))
+                    }
+                    .foregroundColor(Color(hex: "#94A3B8"))
+                }
+                .buttonStyle(.plain)
+                .help("Real projects, conflicts, failures and wins in your own words, used when a question fits one")
             }
 
             VStack(alignment: .leading, spacing: 10) {

@@ -1429,6 +1429,7 @@ do {
 // ── Windows answer rules, 2026-11-29 to 12-01 (MAC_CATCHUP): the Windows test sentences, ported ──
 runWindowsInterviewTurnTests()
 runWindowsRoutingSweep()
+runWindowsAnswerExtras(sourceRoot: URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().path)
 
 print("RESULT: \(passed) passed, \(failed) failed")
 exit(failed == 0 ? 0 : 1)

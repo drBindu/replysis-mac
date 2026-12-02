@@ -8,7 +8,7 @@ xcrun swiftc -module-cache-path "$BUILD/cache" \
   "$SRC/AutoTurnDetector.swift" "$SRC/PromptBuilder.swift" "$SRC/TextRx.swift" "$SRC/StoryEmbedder.swift" "$SRC/StoryBank.swift" "$SRC/PlanFacts.swift" "$SRC/ListeningProblems.swift" "$SRC/RecoveryPolicy.swift" "$SRC/Gzip.swift" "$SRC/TranscriptTyping.swift" "$SRC/VocabTerms.swift" "$SRC/AccountScope.swift" "$SRC/SessionInsights.swift" "$SRC/UplinkGovernor.swift" "$SRC/OcrLayout.swift" "$SRC/AnswerClosers.swift" "$SRC/AnswerLayout.swift" "$SRC/CaptureTarget.swift" "$SRC/Clipboard.swift" "$SRC/ScreenOcr.swift" "$SRC/OAuthLoopback.swift" "$SRC/ClosingMarker.swift" "$SRC/AppIdentity.swift" "$SRC/PresencePing.swift" "$SRC/ClientErrorReporter.swift" "$SRC/ScreeningOptions.swift" "$SRC/MinutesBalance.swift" \
   "$SRC/GlobalHotkey.swift" "$SRC/AppNotifications.swift" \
   "$SRC/AudioInputRoute.swift" "$SRC/StealthSelfTestRules.swift" "$SRC/ListeningMode.swift" "$SRC/ResumeParser.swift" "$SRC/SignInMessages.swift" "$SRC/UpdateNoticeRules.swift" "$SRC/LanguageRules.swift" "$SRC/ActivityLog.swift" "$SRC/FreezeRules.swift" \
-  "$ROOT/tools/regression/windows_shims.swift" "$ROOT/tools/regression/windows_interview_turns.swift" "$ROOT/tools/regression/windows_routing_sweep.swift" "$ROOT/tools/regression/main.swift" -o "$BUILD/regressions"
+  "$ROOT/tools/regression/windows_shims.swift" "$ROOT/tools/regression/windows_interview_turns.swift" "$ROOT/tools/regression/windows_routing_sweep.swift" "$ROOT/tools/regression/windows_answer_extras.swift" "$ROOT/tools/regression/main.swift" -o "$BUILD/regressions"
 "$BUILD/regressions"
 
 # Customer-visible text follows the owner's copy rules: no dashes and no middle dots in anything a
