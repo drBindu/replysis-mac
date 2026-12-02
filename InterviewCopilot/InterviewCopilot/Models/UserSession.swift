@@ -252,6 +252,11 @@ class UserSession {
         userId = ""; credits = 0; creditsKnown = false; plan = "free"; isUnlimited = false
         speechmaticsKey = ""
         deepgramToken = ""
+        // One account's refusal is not the next one's: a 402 hold (out of answers) kept the next person who signed in from
+        // listening for up to 5 minutes, with the previous person's message (review 2026-12-02).
+        forgetRefusal()
+        discardedSpeechKey = ""
+        lastRefreshRefused = false
         Keychain.delete(account: "session")
         Keychain.delete(account: Self.speechKeyAccount)   // never outlive the session it belongs to
         // The debug log holds what was said in this account's interviews. Signing out must

@@ -5606,6 +5606,9 @@ class MainViewModel {
         if isWatchMode {
             isWatchMode = false
         }
+        // The listening minutes not yet reported go out with this account's sign-in, before it is cleared: after, the flush in
+        // setLoggedOutUI found nobody signed in and dropped them (review 2026-12-02). At most 3 s, only when there are minutes.
+        flushListeningMeterOnExit(synchronously: true)
         engine.stop(); session.clear(); setLoggedOutUI()
         // setLoggedOutUI() puts the window back on the sign-in page. Nothing else starts: no guest trial (owner, 2026-10-16).
     }
@@ -5631,6 +5634,7 @@ class MainViewModel {
         for name in (try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? [] where AccountScope.isPersonal(name) {
             try? FileManager.default.removeItem(at: dir.appendingPathComponent(name))
         }
+        StoryBank.loadNow()   // the file is gone: the stories in memory are emptied too
         resumeText = ""; companyName = ""; jobDescription = ""; liveHints = ""
         workType = Self.notSpecified; workAuth = Self.notSpecified
         canStart = Self.notSpecified; workLocation = Self.notSpecified; payRate = ""

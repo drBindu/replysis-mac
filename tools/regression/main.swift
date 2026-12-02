@@ -1609,6 +1609,8 @@ var quick = 0
 let waits = (0..<7).map { _ in EngineRestartPolicy.waitAfterExit(livedSeconds: 0.5, quickExits: &quick) }
 check(waits == [1, 2, 4, 8, 16, 30, 30], "engine restart: quick exits wait 1, 2, 4 ... 30 s (got \(waits))")
 check(EngineRestartPolicy.waitAfterExit(livedSeconds: 120, quickExits: &quick) == 0 && quick == 0, "engine restart: an engine that ran restarts at once and resets the wait")
+check(AccountScope.isPersonal("story-bank.json") && AccountScope.isPersonal("story-bank.unreadable-20261202-010101.json")
+      && !AccountScope.isPersonal("settings.json"), "account switch: the previous person's stories are cleared with their resume")
 print("RESULT: \(passed) passed, \(failed) failed")
 exit(failed == 0 ? 0 : 1)
 

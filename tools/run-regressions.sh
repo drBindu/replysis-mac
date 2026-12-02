@@ -176,3 +176,9 @@ echo "TAP LATCH CHECK: a dead engine keeps the computer's sound; the probe handl
 grep -B1 -A3 'startedWithinWindow || speechBeganWhileLoading || saidBeforeAnswer,' "$VM" | grep -q '!AutoTurnDetector.ignoreCandidateTurn' \
   || { echo "CONTINUATION CHECK FAILED: the candidate's words can be merged into the question"; exit 1; }
 echo "CONTINUATION CHECK: the candidate's words are never merged into the question"
+
+# Signing out forgets the speech key refusal, so it never blocks the next account (review 2026-12-02).
+grep -A12 'func clear() {' "$SRC/UserSession.swift" | grep -q 'forgetRefusal()' || { echo "SIGN OUT CHECK FAILED: one account's speech refusal blocks the next"; exit 1; }
+echo "SIGN OUT CHECK: a refusal never outlives the account it was for"
+grep -B4 'engine.stop(); session.clear(); setLoggedOutUI()' "$VM" | grep -q 'flushListeningMeterOnExit(synchronously: true)' || { echo "SIGN OUT CHECK FAILED: listening minutes are dropped at sign out"; exit 1; }
+echo "SIGN OUT CHECK: listening minutes are reported before the sign-in is cleared"
