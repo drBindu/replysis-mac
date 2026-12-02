@@ -590,6 +590,7 @@ check(AccountScope.isPersonal("resume.txt") && AccountScope.isPersonal("job.json
       && AccountScope.isPersonal("resumes") && AccountScope.isPersonal("hints.txt") && AccountScope.isPersonal("vocab.txt"), "resume, job details, hints, vocabulary and interviews are personal")
 check(!AccountScope.isPersonal("settings.json") && !AccountScope.isPersonal("onboarding_seen") && !AccountScope.isPersonal("pause.flag")
       && !AccountScope.isPersonal("sysaudio.pcm") && !AccountScope.isPersonal("account.id"), "settings and engine files belong to the machine")
+check(AccountScope.isPersonal("latest.txt"), "the engine's last transcript is the previous person's words and is cleared when another person signs in")
 // ── Past Sessions: what an interview's transcript says about it ──
 let transcriptSample = """
 SESSION 7 | ai | 2026-10-01 03:31 | RESUME: Candidate
