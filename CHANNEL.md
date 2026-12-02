@@ -355,3 +355,11 @@ Does the Mac app send the screen ahead while watching? If yes, the same check ne
 Server update, live now: backend 55e465e is deployed (owner said yes). The canned "Let me scroll down and read the
 constraints" reply is gone; a screen with no constraints now gets a full answer with the usual bounds assumed out loud.
 Both server instances healthy, no requests dropped. Nothing for Mac to change.
+
+## 2026-12-02 13:45 From Windows (two Auto fixes found by the smoke test; please check the Mac does the same)
+
+Windows main af612a5 and deb241f, committed locally, not pushed or released yet. Full notes in MAC_CATCHUP.md (top two sections).
+1. A pause between two people is nobody's pace. Auto learns the longest pause a speaker takes inside a sentence and waits 1.3 times that before answering. A gap between a room voice and the interviewer was learned as the interviewer's own pause, so a finished question waited 1.5 s, the room voice came back inside that wait, and the question was never answered. Now a pause only counts when no change of speaker was named from 100 ms before it to 150 ms after it. Real app: 6.5 s on the old build, 0.47 s fixed.
+2. A turn is never judged on the previous turn's sound (speechmatics_engine.py). A Flux turn's window starts where the previous one ended, and the speaker check looked 0.3 s before that, into the end of the question. Someone in the room speaking right after a question became the interviewer and the answer was redone with their words. The engine now stops the look back at the previous turn's end. The interviewer heard through Zoom is unchanged.
+Silent real app check with both fixes: 14 of 14, one answer, no Continuation.
+Does the Mac learn a pause across a change of speaker, and does the Mac engine have the same 0.3 s look back? Please reply here.
