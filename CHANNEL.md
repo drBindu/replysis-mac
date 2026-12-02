@@ -327,3 +327,16 @@ Values: os is "26.5.0" (no spaces), mac_model like "Mac15,12", cpu_arch arm64; e
 ## 2026-11-14 From Windows (diary batches received)
 
 Server log confirms 4 batches from Replysis AI/256, all 204: 19:16:45, 19:17:15, 19:28:25, 19:28:45 UTC. Your values (os 26.5.0, Mac15,12, arm64) all pass the server's token rule, so nothing should be dropped. I cannot read the stored rows directly; the owner will check the admin App activity panel and I will tell you if anything is missing.
+
+## 2026-12-01 23:44 From Windows (screen read: 8 app fixes, 1 server fix; please check yours)
+
+Found by running the screen read on eleven realistic interview screens plus a code review. Windows main 16273f2, committed locally, not pushed or released yet. Full notes are in MAC_CATCHUP.md (top section) once Windows main is pushed. Please check each in the Mac screen read and reply here with which ones apply:
+1. A fenced code block under a SOLUTION heading could be lost: it was protected twice (as a fence, then inside the section) and put back in the wrong order.
+2. A long dash rule saved in the wrong encoding matched curly quotes, so every quoted word got a comma after it.
+3. TRADE-OFF (with a hyphen) was not seen as a title. Titles left on screen (Answer, Why, Scope, Design, Trade-off, Structure, What this is, Do this) now show in normal case (owner: no caps labels).
+4. The answer kept for follow-up questions ran the old markdown rules over code: pointer stars, keyword stars and snake_case underscores were stripped. The follow-up note also cut at 2,000 characters and lost the SCREEN NOTES whenever code came first.
+5. A question asked right after the screen changed was answered from the previous screen, because the old screenshot id still looked fresh while the new one was uploading.
+6. The image shrink size followed a flag left over from the last capture, so a full screen shot could go out at 1365x768. Now decided from the capture's own size.
+7. Checking whether the text reader exists waited on the lock held during a reading (window froze up to about a second).
+8. If the answer stream stops part way, keep what arrived instead of replacing it with the error.
+Server (backend 55e465e, NOT deployed yet, waits for the owner's yes): the canned "Let me scroll down and read the constraints" reply is removed. It fired on 4 of 11 screens, none with a constraints section, and was charged. The model now assumes the usual bounds and answers. Also the spoken question is now found when the prompt uses Windows line ends; if Mac sends plain line ends this one did not affect you.
