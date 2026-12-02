@@ -474,6 +474,58 @@ struct AutoTurnDetector {
         tailMergesThisInterview > 0 ? 650_000_000 : 250_000_000
     }
 
+    // ── Asking early, held by the server until go (Windows AutoTurnRules, MAC_CATCHUP 2026-11-29) ─────────────────────
+    //
+    // The confirmation above is the only wait that is ours, and the answer's own trip (about 0.4 s) used to start only after
+    // it. Now the request goes out at the first end signal, or as soon as a finished question settles, with header
+    // X-Answer-Hold. The server makes the answer and holds it, writing nothing, until POST /ask/go with the same id. It is
+    // used only when the question then sent is byte for byte the request already made; anything else drops it, and a hold
+    // with no go for 3 s ends with nothing written and the charge refunded. Only after the warm-up ping says the server holds.
+
+    /// Windows PrefetchMaxConfirmMs: only a short confirmation asks early. A long one (a slow speaker, after a tail) would
+    /// leave the early answer waiting until it is old.
+    static let prefetchMaxConfirmMs = 450
+    /// Windows PrefetchMaxAgeMs: an early request older than this is not used; the conversation may have moved on.
+    nonisolated static let prefetchMaxAgeMs = 2_000
+    /// Answers that must remain before an early request is made (it is charged until refunded, and could hold the last one).
+    static let earlyAskMinAnswersLeft = 3
+    /// Early requests a minute, under the server's 12 a minute for all answers together.
+    static let earlyAsksPerMinute = 6
+    /// How long a finished looking question must sit unchanged before it is asked ahead of the end signal.
+    static let askBeforeSignalStableMs = 150
+    /// A go answered 404 is tried twice more, this far apart: the go can overtake the early request on a slow line.
+    nonisolated static let goRetries = 2
+    nonisolated static let goRetryDelayMs = 150
+
+    /// Windows CanAskEarly: enough answers left, and at most six a minute. No "one a second" rule (it blocked a second try
+    /// after a 40 ms drop).
+    static func canAskEarly(unlimited: Bool, answersLeft: Int, recentAsks: [Date], now: Date) -> Bool {
+        if !unlimited && answersLeft < earlyAskMinAnswersLeft { return false }
+        let lastMinute = recentAsks.filter { now.timeIntervalSince($0) < 60 }.count
+        return lastMinute < earlyAsksPerMinute
+    }
+
+    /// Windows ShouldAskBeforeSignal: a question that plainly ended with a question mark, unchanged for 150 ms, and not the
+    /// tail of the previous question, is asked before the speech service says the speaker stopped. Flux updates every
+    /// 0.24 s, so 150 ms unchanged is the earliest honest "settled". Not once it is older than an early request may be.
+    static func shouldAskBeforeSignal(finished: Bool, isContinuation: Bool, question: String, unchangedFor: TimeInterval) -> Bool {
+        finished && !isContinuation
+            && question.trimmingCharacters(in: .whitespacesAndNewlines).hasSuffix("?")
+            && unchangedFor >= Double(askBeforeSignalStableMs) / 1000
+            && unchangedFor < Double(prefetchMaxAgeMs) / 1000
+    }
+
+    /// Windows ShouldAskEarly: at the end signal, for the quick path only (a plainly finished question whose confirmation
+    /// is short), and not a continuation.
+    static func shouldAskEarly(quickPath: Bool, isContinuation: Bool, confirmMs: Int) -> Bool {
+        quickPath && !isContinuation && confirmMs <= prefetchMaxConfirmMs
+    }
+
+    /// Whether a go that came back with this status is tried again (404 only, twice, while the early request is still out).
+    nonisolated static func retriesGo(status: Int, retriesDone: Int, earlyStillOut: Bool) -> Bool {
+        status == 404 && retriesDone < goRetries && earlyStillOut
+    }
+
     static func isPlainlyFinished(_ text: String) -> Bool {
         let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !t.isEmpty, classifyTurnEnding(t) == .finished else { return false }

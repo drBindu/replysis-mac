@@ -67,6 +67,13 @@ s = S[scenario]
 
 
 KBPS = float(os.environ.get("MOCK_UPLINK_KBPS") or 0)
+# Hold-and-go (Windows MAC_CATCHUP 2026-11-29). MOCK_HOLD=1 plays a server that holds early answers: the warm-up ping
+# (HEAD /api/v1/resume/status) answers with header X-Answer-Hold, an /ask carrying X-Answer-Hold: <id> is charged and held,
+# writing nothing, until POST /api/v1/interview/ask/go with the same id; with no go for 3 s it ends with nothing written and
+# the charge refunded. MOCK_GO_404=n answers the first n go requests 404 (a go that overtook its early request).
+HOLD = os.environ.get("MOCK_HOLD") == "1"
+held = {}             # hold id -> threading.Event, set by the go
+go_requests = 0
 stash = {}            # id -> ("picture"|"words", bytes_or_text)
 asks = []             # one dict per /analyze-screen, for the test to read back
 next_id = 0
@@ -208,6 +215,28 @@ class H(BaseHTTPRequestHandler):
                 chunk("Let me know if you want me to walk through it. ")
                 self.wfile.write(b"data: [DONE]\n\n"); self.wfile.flush()
                 return
+        elif url == "/api/v1/resume/status":
+            # The warm-up ping. HEAD: headers only, never a body.
+            self.send_response(200)
+            if HOLD: self.send_header("X-Answer-Hold", "1")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            print(f"REQ {self.command} {url} -> 200 hold={'yes' if HOLD else 'no'}", flush=True)
+            return
+        elif url == "/api/v1/interview/ask/go" and self.command == "POST":
+            global go_requests
+            go_requests += 1
+            hid = self.headers.get("X-Answer-Hold") or ""
+            ev = held.get(hid)
+            if go_requests <= int(os.environ.get("MOCK_GO_404") or 0) or ev is None or ev.is_set():
+                status = 404
+            else:
+                ev.set(); status = 200
+            print(f"GO id={hid[:8]} -> {status} auth={'fresh' if self.headers.get('Authorization') == FRESH else 'other'}", flush=True)
+            self.send_response(status)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
         elif url == "/__asks":
             body = asks
         elif url == "/api/v1/interview/ask" and self.command == "POST":
@@ -227,7 +256,22 @@ class H(BaseHTTPRequestHandler):
                 status, body = 402, {"error": "No credits remaining"}
             else:
                 live_credits -= 5
-                print(f"REQ POST {url} -> 200 (charged 5, {live_credits} left)", flush=True)
+                hid = self.headers.get("X-Answer-Hold") if HOLD else None
+                print(f"REQ POST {url} -> 200 (charged 5, {live_credits} left){' held id=' + hid[:8] if hid else ''}", flush=True)
+                if hid:
+                    ev = threading.Event(); held[hid] = ev
+                    released = ev.wait(3.0)
+                    if not released:
+                        ev.set()   # a late go finds nothing
+                        live_credits += 5
+                        print(f"HELD-EXPIRED id={hid[:8]} refunded ({live_credits} left)", flush=True)
+                        self.send_response(200)
+                        self.send_header("Content-Type", "text/event-stream")
+                        self.end_headers()
+                        try: self.wfile.write(b"data: [DONE]\n\n"); self.wfile.flush()
+                        except Exception: pass
+                        return
+                    print(f"HELD-RELEASED id={hid[:8]}", flush=True)
                 self.send_response(200)
                 self.send_header("Content-Type", "text/event-stream")
                 self.send_header("Cache-Control", "no-cache")

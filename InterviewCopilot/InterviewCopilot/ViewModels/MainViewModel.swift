@@ -1259,6 +1259,8 @@ class MainViewModel {
 
     /// - Parameter balanceRechecked: an empty balance has just been asked for again, so it is now believed.
     private func startAI(manualQuestion: String? = nil, balanceRechecked: Bool = false) {
+        // Used by the answer if it matched (streamAnswer takes it); anything still here was not (a canned reply, the screen).
+        defer { NetworkClient.shared.dropEarlyAsk("not used by this answer") }
         let diarySource = diaryNextTyped ? "typed" : "voice"
         diaryNextTyped = false
         let q = manualQuestion ?? extractLatestQuestion(from: transcript)
@@ -1383,10 +1385,6 @@ class MainViewModel {
         // with no answer and no log — "Kafka partitions?" got nothing. Windows removed the
         // same step: when the turn is uncertain, the model decides, never a local guess.
 
-        let messages = builder.buildMessages(resumeFacts: resumeFacts, currentQuestion: q,
-                                             qTypeHint: qType, drillDownHint: isDrill,
-                                             jobContext: jobContext,
-                                             hints: liveHints, screening: screeningContext)
         let provider = Self.providerLabel
         // Amber at two answers left or fewer, in answers, never credits.
         let lowBanner = (session.creditsKnown && !session.isUnlimited && PlanFacts.isLow(session.credits) && !PlanFacts.isEmpty(session.credits))
@@ -1401,10 +1399,7 @@ class MainViewModel {
         // A question is about to take the line: a picture or words still going up stop first.
         NetworkClient.shared.dropEarlyUploadForQuestion()
 
-        let msgArr: [[String: String]] = messages.compactMap { dict in
-            guard let role = dict["role"], let content = dict["content"] else { return nil }
-            return ["role": role, "content": content]
-        }
+        let msgArr = answerMessages(for: q, resumeFacts: resumeFacts, qType: qType, isDrill: isDrill)
 
         // Capture the current generation. If the user clears / starts a new answer
         // mid-stream, answerEpoch changes and these stale callbacks are ignored.
@@ -1418,8 +1413,11 @@ class MainViewModel {
         let heardEndAt = lastUtteranceEndAt
         var firstWordsMs = -1
 
+        // Whether the answer came from the request asked early (diary answer_shown early=true/false, Windows 2026-11-29).
+        var usedEarly = false
         NetworkClient.shared.streamAnswer(
             question: q, resume: resumeText, provider: provider, messages: msgArr,
+            onUsedEarly: { usedEarly = true },
             onToken: { [weak self] token in
                 guard let self = self, self.answerEpoch == epoch else { return }
                 accumulated += token; tokenCount += 1
@@ -1451,7 +1449,7 @@ class MainViewModel {
                 self.finishAI(question: q, answer: final, prefix: "Q: \(q)\n\n\(lowBanner)",
                               historyAnswer: accumulated)
                 let wordsShown = ActivityLog.wordCount(final)
-                ActivityLog.record("answer_shown", ["ms_to_first_words": firstWordsMs, "ms_total": Int(Date().timeIntervalSince(askedAt) * 1000), "source": diarySource, "words": wordsShown])
+                ActivityLog.record("answer_shown", ["ms_to_first_words": firstWordsMs, "ms_total": Int(Date().timeIntervalSince(askedAt) * 1000), "source": diarySource, "words": wordsShown, "early": usedEarly])
                 Task { [weak self] in await self?.fetchCredits() }
             },
             onError: { [weak self] err in
@@ -1725,6 +1723,7 @@ class MainViewModel {
         case "updateready": AppUpdater.shared.state = .ready("9.9.9")
         case "key-a":     handleModeShortcut(.answerMode)     // ⌃⇧A
         case "space":     handleSpacePress(source: "FLOW")   // the Space key: listen, or send what was heard
+        case "holdstate": dlog("FLOWSTATE: server holds early answers=\(NetworkClient.shared.serverHoldsAnswers)", tag: "FLOW")
         case "stallstart": StallMonitor.start(); StallMonitor.reset()
         case "stallreport": dlog("STALL: \(StallMonitor.summary)\nSTALL timeline: \(StallMonitor.timeline)", tag: "FLOW")
         #endif
@@ -1734,6 +1733,8 @@ class MainViewModel {
             if action.hasPrefix("ask ") { askManually(String(action.dropFirst(4))) }
             #if DEBUG
             if action.hasPrefix("clickat ") { debugClick(action) }
+            // "earlyask What is a queue?": what Auto does when it hears that question end, without a speech engine (tests).
+            if action.hasPrefix("earlyask ") { maybeAskEarly(raw: "", forcedQuestion: String(action.dropFirst("earlyask ".count))) }
             #endif
         }
     }
@@ -3137,6 +3138,12 @@ class MainViewModel {
             return
         }
         let raw = engine.readLatestTxt()
+        // An early request that no longer fits: more words came, Auto stopped, or it is too old to use. Not while a question
+        // is being sent: that send takes it, or drops it if what it sends differs (Windows TrySubmitAutomaticTurn).
+        if let ask = NetworkClient.shared.earlyAsk, !ask.key.hasPrefix("flow:"), !autoTurnSubmitting, !isProcessing,
+           !autoModeEnabled || !isListening || raw != ask.key || ask.ageMs > AutoTurnDetector.prefetchMaxAgeMs {
+            NetworkClient.shared.dropEarlyAsk(raw == ask.key ? "not sent in time" : "more words came")
+        }
         if raw != lastRawTranscript {
             // The gap since the last words is this speaker's own pace. Anything over two
             // seconds is a turn boundary rather than a pause inside one, so it is not
@@ -3251,6 +3258,17 @@ class MainViewModel {
             dlog("Transcript updated: '\(text.prefix(80))'", tag: "TX")
             transcript = text
             transcriptChangedAt = Date()
+        }
+        // Asked before the speech service's end signal (Windows overnight round 5, 2026-11-29): a question that plainly ended
+        // ("?" after a question opening) and has not changed for 150 ms is asked now. The signal often lands after the app's
+        // own wait is already over. The server holds an early answer until go, so a question that carries on costs nothing.
+        if autoModeEnabled, isListening, !isProcessing, !isScreenAnalyzing, !autoTurnSubmitting, engine.isReady,
+           AutoTurnDetector.shouldAskBeforeSignal(finished: AutoTurnDetector.classifyTurnEnding(text) == .finished,
+                                                  isContinuation: earlyAskWouldContinue, question: text,
+                                                  unchangedFor: Date().timeIntervalSince(transcriptChangedAt)),
+           AutoTurnDetector.isLikelyCompleteQuestion(AutoTurnDetector.lastSentence(text), requireInterrogative: true),
+           AutoTurnDetector.opensLikeQuestion(AutoTurnDetector.lastSentence(text)) {
+            maybeAskEarly(raw: raw)
         }
         // No end of turn from the speech service (see AutoTurnDetector.quietFallbackDue). Once per text, through the same
         // path as the service's own signal, and stamped like the early signal so a late end of turn finds nothing left.
@@ -3513,12 +3531,91 @@ class MainViewModel {
     @ObservationIgnored private var speechFinalTask: Task<Void, Never>?
     private var lastEarlyAnswerAt = Date.distantPast
 
+    // ── Asking early (Windows MainWindow MaybeAskEarly, MAC_CATCHUP 2026-11-29) ─────────────────────────────────────────
+    // The request for a question Auto has just heard end goes out while Auto is still confirming it, held by the server
+    // until go. See NetworkClient.askEarly. Used only when the question then sent is byte for byte the same.
+
+    /// When the early requests of the last minute were made (AutoTurnDetector.canAskEarly).
+    private var earlyAskTimes: [Date] = []
+
+    /// Speech that would be joined onto the question just answered: never asked early (Windows: never for continuations).
+    private var earlyAskWouldContinue: Bool {
+        guard !lastAnsweredQuestion.isEmpty, Date().timeIntervalSince(lastAnsweredAt) < continuationWindow else { return false }
+        let startedAt = pendingSpeechStartedAt ?? Date()
+        return startedAt.timeIntervalSince(lastAnsweredAt) < continuationStartWindow
+            || speechBeganWhileLoading || (pendingSpeechStartedAt != nil && pendingSpeechBeganBeforeAnswer)
+    }
+
+    /// The messages an answer to `q` is asked with. One place, so the early request and the real one are the same bytes.
+    private func answerMessages(for q: String, resumeFacts: String, qType: QuestionType, isDrill: Bool) -> [[String: String]] {
+        let messages = PromptBuilder.shared.buildMessages(resumeFacts: resumeFacts, currentQuestion: q,
+                                                          qTypeHint: qType, drillDownHint: isDrill,
+                                                          jobContext: jobContext,
+                                                          hints: liveHints, screening: screeningContext)
+        return messages.compactMap { dict in
+            guard let role = dict["role"], let content = dict["content"] else { return nil }
+            return ["role": role, "content": content]
+        }
+    }
+
+    /// Asks early for the question Auto would send for this transcript. `forcedQuestion` is the test command's question,
+    /// with no speech behind it.
+    private func maybeAskEarly(raw: String, forcedQuestion: String? = nil) {
+        let net = NetworkClient.shared
+        let key = forcedQuestion.map { "flow:" + $0 } ?? raw
+        if let ask = net.earlyAsk, ask.key == key { return }
+        net.dropEarlyAsk("the question changed")
+        // Only where it cannot cost anyone: a server that holds early answers, and a signed in person (a guest's free
+        // answers are counted per day, and the server does not hold for guests). A sign in about to be refreshed waits.
+        guard net.serverHoldsAnswers, session.isLoggedIn, !session.isGuestSession, !session.tokenNeedsRefresh else { return }
+        let q: String
+        if let forcedQuestion {
+            q = forcedQuestion
+        } else {
+            // The start of a question set aside for a slow speaker would be put back in front: not this question.
+            guard carriedFragments.isEmpty, carriedPrefixForTurn.isEmpty else { return }
+            // The candidate's own words are never asked about while an interviewer is present (as commitBeforeCandidateTail).
+            guard !(interviewerPresent && secondsSinceComputerSound > 3) else { return }
+            q = Self.questionText(from: remainingSpeech(raw))
+        }
+        guard !q.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        // Answered here without a request, or from the screen: nothing to ask early.
+        let builder = PromptBuilder.shared
+        if builder.isGreeting(q) || builder.isSmallTalk(q) || builder.closingResponse(to: q) != nil { return }
+        if isWatchMode, PromptBuilder.refersToScreen(q)
+            || (lastAnswerUsedScreen && screenFollowUpBudget > 0 && !PromptBuilder.isPersonalQuestion(q)) { return }
+        // An early request is charged up front and refunded if unused. With the last couple of answers left an unused one
+        // could hold the very answer the real question needs, and a burst could use up the server's 12 a minute.
+        guard session.creditsKnown || session.isUnlimited,
+              PlanFacts.mayAsk(balanceKnown: session.creditsKnown, credits: session.credits,
+                               isUnlimited: session.isUnlimited, minutes: minutesBalance) else { return }
+        let now = Date()
+        earlyAskTimes.removeAll { now.timeIntervalSince($0) >= 60 }
+        guard AutoTurnDetector.canAskEarly(unlimited: session.isUnlimited, answersLeft: PlanFacts.answers(session.credits),
+                                           recentAsks: earlyAskTimes, now: now) else {
+            dlog("PREFETCH: not asked early (fewer than \(AutoTurnDetector.earlyAskMinAnswersLeft) answers left, or \(AutoTurnDetector.earlyAsksPerMinute) this minute)", tag: "AUTO")
+            return
+        }
+        let (qType, isDrill) = builder.classifyQuestion(q)
+        let messages = answerMessages(for: q, resumeFacts: ResumeParser.extractFacts(resumeText), qType: qType, isDrill: isDrill)
+        guard let body = NetworkClient.answerBody(question: q, resume: resumeText, provider: Self.providerLabel, messages: messages) else { return }
+        earlyAskTimes.append(now)
+        net.askEarly(body: body, key: key)
+    }
+
     private func handleSpeechFinal() {
         lastTurnSignalAt = Date()
         guard autoModeEnabled, isListening, !isScreenAnalyzing, !autoTurnSubmitting, engine.isReady else { return }
         let heardAtSignal = engine.readLatestTxt()
         let text = remainingSpeech(heardAtSignal)
         guard AutoTurnDetector.isPlainlyFinished(text) else { return }
+        // The answer's request leaves now, while the short confirmation below runs (Windows ShouldAskEarly, 2026-11-29).
+        let confirmNanos = AutoTurnDetector.speechFinalWaitNanos(tailMergesThisInterview: tailMergesThisInterview)
+        if !isProcessing,
+           AutoTurnDetector.shouldAskEarly(quickPath: true, isContinuation: earlyAskWouldContinue,
+                                           confirmMs: Int(confirmNanos / 1_000_000)) {
+            maybeAskEarly(raw: heardAtSignal)
+        }
         speechFinalTask?.cancel()
         speechFinalTask = Task { @MainActor [weak self] in
             let wait = AutoTurnDetector.speechFinalWaitNanos(tailMergesThisInterview: self?.tailMergesThisInterview ?? 0)

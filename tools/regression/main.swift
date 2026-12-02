@@ -1426,5 +1426,40 @@ do {
     check(ActivityLog.wordCount("I would use a hash map.\nThat is linear.") == 9, "diary: words are counted, only the number is kept")
 }
 
+
+// Windows MAC_CATCHUP 2026-11-29: Auto asks early, held by the server until go (hold-and-go), with the review's limits.
+do {
+    let t0 = Date()
+    check(AutoTurnDetector.canAskEarly(unlimited: false, answersLeft: 3, recentAsks: [], now: t0), "early ask: made with 3 answers left")
+    check(!AutoTurnDetector.canAskEarly(unlimited: false, answersLeft: 2, recentAsks: [], now: t0), "early ask: not made with fewer than 3 answers left")
+    check(AutoTurnDetector.canAskEarly(unlimited: true, answersLeft: 0, recentAsks: [], now: t0), "early ask: an unlimited plan is not held back by the count")
+    let five = (1...5).map { t0.addingTimeInterval(-Double($0) * 5) }
+    let six = (1...6).map { t0.addingTimeInterval(-Double($0) * 5) }
+    check(AutoTurnDetector.canAskEarly(unlimited: false, answersLeft: 50, recentAsks: five, now: t0), "early ask: a sixth in a minute is allowed")
+    check(!AutoTurnDetector.canAskEarly(unlimited: true, answersLeft: 50, recentAsks: six, now: t0), "early ask: at most 6 a minute")
+    check(AutoTurnDetector.canAskEarly(unlimited: false, answersLeft: 50, recentAsks: six.map { $0.addingTimeInterval(-60) }, now: t0), "early ask: older than a minute does not count")
+    check(AutoTurnDetector.canAskEarly(unlimited: false, answersLeft: 50, recentAsks: [t0.addingTimeInterval(-0.04)], now: t0), "early ask: no one a second rule (a second try 40 ms later is allowed)")
+    check(AutoTurnDetector.shouldAskBeforeSignal(finished: true, isContinuation: false, question: "What is a deadlock?", unchangedFor: 0.15), "ask before signal: a finished question unchanged for 150 ms")
+    check(!AutoTurnDetector.shouldAskBeforeSignal(finished: true, isContinuation: false, question: "What is a deadlock?", unchangedFor: 0.14), "ask before signal: not before 150 ms unchanged")
+    check(!AutoTurnDetector.shouldAskBeforeSignal(finished: true, isContinuation: false, question: "Tell me about yourself.", unchangedFor: 0.5), "ask before signal: only a question mark")
+    check(!AutoTurnDetector.shouldAskBeforeSignal(finished: true, isContinuation: true, question: "And why?", unchangedFor: 0.5), "ask before signal: never a continuation")
+    check(!AutoTurnDetector.shouldAskBeforeSignal(finished: false, isContinuation: false, question: "What are you looking for?", unchangedFor: 0.5), "ask before signal: only a finished question")
+    check(!AutoTurnDetector.shouldAskBeforeSignal(finished: true, isContinuation: false, question: "What is a deadlock?", unchangedFor: 2.0), "ask before signal: not once older than an early request may be (2 s)")
+    check(AutoTurnDetector.shouldAskEarly(quickPath: true, isContinuation: false, confirmMs: 250), "early ask at the end signal: the 250 ms confirmation")
+    check(!AutoTurnDetector.shouldAskEarly(quickPath: true, isContinuation: false, confirmMs: 650), "early ask at the end signal: not the 650 ms wait after a tail")
+    check(!AutoTurnDetector.shouldAskEarly(quickPath: true, isContinuation: true, confirmMs: 250), "early ask at the end signal: never a continuation")
+    check(AutoTurnDetector.shouldAskEarly(quickPath: true, isContinuation: false,
+                                          confirmMs: Int(AutoTurnDetector.speechFinalWaitNanos(tailMergesThisInterview: 0) / 1_000_000))
+          && !AutoTurnDetector.shouldAskEarly(quickPath: true, isContinuation: false,
+                                              confirmMs: Int(AutoTurnDetector.speechFinalWaitNanos(tailMergesThisInterview: 1) / 1_000_000)),
+          "early ask: the Mac's own confirmation waits ask early before a tail, not after")
+    check(AutoTurnDetector.retriesGo(status: 404, retriesDone: 0, earlyStillOut: true) && AutoTurnDetector.retriesGo(status: 404, retriesDone: 1, earlyStillOut: true)
+          && !AutoTurnDetector.retriesGo(status: 404, retriesDone: 2, earlyStillOut: true), "go: a 404 is retried twice")
+    check(!AutoTurnDetector.retriesGo(status: 404, retriesDone: 0, earlyStillOut: false), "go: not retried once the early request has landed (404 then means gone)")
+    check(!AutoTurnDetector.retriesGo(status: 200, retriesDone: 0, earlyStillOut: true) && !AutoTurnDetector.retriesGo(status: 0, retriesDone: 0, earlyStillOut: true), "go: only a 404 is retried")
+    check(AutoTurnDetector.goRetryDelayMs == 150 && AutoTurnDetector.prefetchMaxAgeMs == 2_000 && AutoTurnDetector.prefetchMaxConfirmMs == 450
+          && AutoTurnDetector.askBeforeSignalStableMs == 150, "early ask: Windows' numbers (150 ms apart, 2 s old, 450 ms confirm, 150 ms settled)")
+}
+
 print("RESULT: \(passed) passed, \(failed) failed")
 exit(failed == 0 ? 0 : 1)
