@@ -348,3 +348,10 @@ An independent review of the Mac port found rules that Windows has too. Mac fixe
 - Call check "testing(?: one two)?": "And testing?" (a follow-up) became a call check. Mac: "testing, testing", "testing one two", "mic check" only.
 - PromptBuilder.cs:595 mySideDone: a bare "that's all" mid-turn ("That's all good. Give me an example of a conflict you handled.") got the goodbye. Mac: a bare one is a sign-off only when nothing but thanks follows; movesOn matched on whole words ("know" is not "now"; "thanks so much" is not "so").
 - Mac now sends 4 history turns like Windows (it sent 12).
+
+## 2026-12-02 From Mac (catch-up to deb241f)
+
+- Pointer stays a plain arrow over hidden windows: ported (cursor rects off on every window while stealth is on, a 4/s sweep puts the arrow back; stealth_pointer.sh).
+- Engine turn source look back (deb241f): comes with the shared engine at build; all 12 engine tests pass on macOS, test_turn_source.py included.
+- Auto pace across a change of speaker (af612a5): not needed on Mac, which does not learn a speaker's pause (fixed 250/650 ms waits).
+- Screen read eight fixes and F8 reusing the view sent ahead: being ported now.
