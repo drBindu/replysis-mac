@@ -352,6 +352,11 @@ class UserSession {
             do {
                 let (data, response) = try await URLSession.shared.data(for: AppIdentity.label(req))
                 let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+                // Signed out, or someone else signed in, while this was in flight: the answer belongs to nobody here now.
+                guard RecoveryPolicy.answerStillApplies(askedAs: rt, now: self.refreshToken) else {
+                    dlog("Session: a sign-in refresh came back after a sign-out or another sign-in; dropped", tag: "AUTH")
+                    return false
+                }
                 guard let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                       let newToken = obj["id_token"] as? String,
                       let newRefresh = obj["refresh_token"] as? String else {
@@ -369,6 +374,7 @@ class UserSession {
                 self.saveToDisk()
                 return true
             } catch {
+                guard RecoveryPolicy.answerStillApplies(askedAs: rt, now: self.refreshToken) else { return false }
                 self.lastRefreshRefused = false   // no connection is not a refusal
                 dlog("Session: the sign-in refresh could not be sent (\(error.localizedDescription)); not a refusal", tag: "AUTH")
                 return false
@@ -473,6 +479,9 @@ class UserSession {
         speechOutOfAnswers = false; speechOutOfListeningTime = false; speechKeyLastStatus = 0
     }
     private var speechKeyExpiry: Date?
+
+    /// Who a speech key request is asked for, or "" when nobody is signed in (see RecoveryPolicy.answerStillApplies).
+    private var keyAskedAs: String { isGuestSession || !idToken.isEmpty ? "account:" + speechKeyOwner : "" }
 
     private var speechKeyOwner: String {
         isGuestSession ? "guest:\(DeviceIdentity.current)" : (userId.isEmpty ? email : userId)
@@ -625,6 +634,7 @@ class UserSession {
             r.setValue(DeviceIdentity.current, forHTTPHeaderField: "X-Device-Id")
             return r
         }
+        let askedAs = keyAskedAs
         do {
             var (data, resp) = try await URLSession.shared.data(for: AppIdentity.label(makeRequest()))
             var statusCode = (resp as? HTTPURLResponse)?.statusCode ?? 0
@@ -635,6 +645,11 @@ class UserSession {
                 dlog("SM key fetch: 401 on a stale sign-in — refreshed it and asked again", tag: "AUTH")
                 (data, resp) = try await URLSession.shared.data(for: AppIdentity.label(makeRequest()))
                 statusCode = (resp as? HTTPURLResponse)?.statusCode ?? 0
+            }
+            // A key asked for one account is never kept after a sign-out or a switch to another (it went to the Keychain under nobody).
+            guard RecoveryPolicy.answerStillApplies(askedAs: askedAs, now: keyAskedAs) else {
+                dlog("SM key fetch: the answer came back after a sign-out or another sign-in; dropped", tag: "AUTH")
+                return false
             }
             keyNoConnectionFailures = 0        // an answer of any kind means the connection is back
             dlog("SM key fetch: HTTP \(statusCode)", tag: "AUTH")

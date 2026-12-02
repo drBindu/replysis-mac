@@ -51,6 +51,11 @@ grep -q 'mkfifo(path, 0o600)' "$SRC/SystemAudioTapper.swift" || { echo "SECURITY
 grep -q 'posixPermissions: 0o700], ofItemAtPath: dir.path' "$SRC/SpeechmaticsEngine.swift" || { echo "SECURITY CHECK FAILED: the engine folder is not the user's only"; exit 1; }
 if grep -nE '"/tmp/|NSTemporaryDirectory\(\)' "$SRC/SpeechmaticsEngine.swift" "$SRC/SystemAudioTapper.swift"; then echo "SECURITY CHECK FAILED: engine audio or words pass through /tmp"; exit 1; fi
 echo "SECURITY CHECK: audio FIFO 0600 in a folder that is the user's only"
+# A refresh or a speech key answered after a sign-out or another sign-in is dropped, not written back (security audit 2026-12-01).
+[ "$(grep -c 'RecoveryPolicy.answerStillApplies(askedAs: rt, now: self.refreshToken)' "$SRC/UserSession.swift")" -ge 2 ] \
+  && grep -q 'RecoveryPolicy.answerStillApplies(askedAs: askedAs, now: keyAskedAs)' "$SRC/UserSession.swift" \
+  || { echo "SECURITY CHECK FAILED: a sign-in refresh or speech key answered after sign-out is still taken in"; exit 1; }
+echo "SECURITY CHECK: a late refresh or speech key never brings back a signed-out sign-in"
 
 # A crash on the last run is said to admin once on the next launch (Windows bug round 39).
 grep -q 'SentrySDK.lastRunStatus == .didCrash' "$SRC/CrashReporter.swift" && grep -q '"previous-run-crashed"' "$SRC/CrashReporter.swift" || { echo "CRASH CHECK FAILED: the next launch does not report a crash"; exit 1; }

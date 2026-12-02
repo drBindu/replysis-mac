@@ -464,6 +464,11 @@ do {   // waking with an expired key and no Wi-Fi yet (owner's Mac, 2026-10-21 0
     check(RecoveryPolicy.wakeNeedsFreshKey(key: "k", expiry: now.addingTimeInterval(-60), now: now), "after a wake, an expired key is renewed")
     check(RecoveryPolicy.wakeNeedsFreshKey(key: "k", expiry: now.addingTimeInterval(90), now: now), "after a wake, a key with 90 s left is renewed")
     check(!RecoveryPolicy.wakeNeedsFreshKey(key: "k", expiry: now.addingTimeInterval(1800), now: now), "after a wake, a key with half an hour left is kept")
+    // Security audit 2026-12-01: a sign-in refresh or a speech key that comes back after a sign-out or another sign-in is dropped.
+    check(RecoveryPolicy.answerStillApplies(askedAs: "rt-1", now: "rt-1"), "sign-in: a refresh answer for the same sign-in is taken in")
+    check(!RecoveryPolicy.answerStillApplies(askedAs: "rt-1", now: ""), "sign-in: a refresh answer after a sign-out is dropped (never written back to the Keychain)")
+    check(!RecoveryPolicy.answerStillApplies(askedAs: "rt-1", now: "rt-2"), "sign-in: a refresh answer after another person signed in is dropped")
+    check(!RecoveryPolicy.answerStillApplies(askedAs: "", now: ""), "sign-in: nothing asked by nobody is ever taken in")
 }
 do {   // problem reports: stealth first, engine technical lines only, the signed-in email (Windows 2026-10-21/22)
     let p = ClientErrorReporter.payload(kind: "x", message: "m", version: "1", os: "o", stealth: "STEALTH: on",
