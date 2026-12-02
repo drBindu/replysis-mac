@@ -34,6 +34,7 @@ enum StealthWindows {
 
     static func apply(to window: NSWindow, via: String = "") {
         guard !exempt.contains(ObjectIdentifier(window)) else { return }
+        keepPointerPlain(window)
         guard window.sharingType != wanted else { return }
         let wasShowing = window.isVisible
         window.sharingType = wanted
@@ -45,6 +46,29 @@ enum StealthWindows {
 
     static func applyToAll(via: String = "timer") {
         for window in NSApp.windows { apply(to: window, via: via) }
+        resetPointerIfOverUs()
+    }
+
+    // THE POINTER IS IN THE SHARE. A window hidden from capture is not, but the mouse pointer is drawn on top of everything,
+    // so over a Replysis text box it turned into an I-beam (a pointing hand over a link) floating over empty desktop, and
+    // the interviewer could tell something was there (Windows MAC_CATCHUP 2026-12-01, found by the owner on 1.0.55). While
+    // stealth is on, our windows set no pointer of their own: cursor rects off, and anything that sets one anyway (a
+    // tracking area's cursorUpdate) is put back to the arrow by the four-times-a-second sweep. Stealth off gives each
+    // control its own pointer again.
+    private static func keepPointerPlain(_ window: NSWindow) {
+        if enabled {
+            if window.areCursorRectsEnabled { window.disableCursorRects() }
+        } else if !window.areCursorRectsEnabled {
+            window.enableCursorRects()
+            window.resetCursorRects()
+        }
+    }
+
+    private static func resetPointerIfOverUs() {
+        guard enabled, NSCursor.current != NSCursor.arrow else { return }
+        let at = NSEvent.mouseLocation
+        guard NSApp.windows.contains(where: { $0.isVisible && $0.frame.contains(at) && !exempt.contains(ObjectIdentifier($0)) }) else { return }
+        NSCursor.arrow.set()
     }
 
     private static func install() {
