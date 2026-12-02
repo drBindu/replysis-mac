@@ -83,7 +83,10 @@ class MainViewModel {
     }
     var showThinking = false
     var thinkingText = "Thinking..."
-    var resumeText = ""
+    var resumeText = "" {
+        // The resume's pieces of work are searchable like stories (Windows 2026-11-29), built off the main thread.
+        didSet { if resumeText != oldValue { let text = resumeText; DispatchQueue.global(qos: .utility).async { StoryBank.setResume(text) } } }
+    }
     var resumeLocked = false
     var liveHints = ""               // freeform hints the candidate types to steer answers live
     var savedResumes: [String] = []  // cached list (avoids disk reads on every UI render)
@@ -146,6 +149,22 @@ class MainViewModel {
         let pay = payRate.trimmingCharacters(in: .whitespacesAndNewlines)
         if !pay.isEmpty      { lines.append("Pay expectation: \(pay)") }
         return lines.joined(separator: "\n")
+    }
+
+    /// The setup panel's answers, company and hints, handed to the prompt builder before each answer (Windows MainWindow sets
+    /// PromptBuilder.WorkType ... the same way). "Not specified" is left empty, so an unanswered field never becomes an answer.
+    func applyScreeningAnswers(to builder: PromptBuilder) {
+        func clean(_ v: String) -> String { v == Self.notSpecified ? "" : v.trimmingCharacters(in: .whitespacesAndNewlines) }
+        builder.workType       = clean(isIndia ? inWorkType : workType)
+        builder.workAuth       = isIndia ? "" : clean(workAuth)
+        builder.availability   = isIndia ? "" : clean(canStart)
+        builder.workLocation   = clean(isIndia ? inWorkLocation : workLocation)
+        builder.payExpectation = (isIndia ? inPay : payRate).trimmingCharacters(in: .whitespacesAndNewlines)
+        builder.noticePeriod   = isIndia ? clean(inNotice) : ""
+        builder.offersInHand   = isIndia ? clean(inOffers) : ""
+        builder.companyName    = companyName
+        builder.jobDesc        = jobDescription
+        builder.liveHints      = liveHints
     }
 
     var jobContext: String {
@@ -393,6 +412,9 @@ class MainViewModel {
         ActivityLog.start()
         ActivityLog.record("app_opened", ActivityLog.machineProps())
         FreezeWatchdog.shared.start(dataFolder: engine.appDataFolder)   // tells admin when the window stops answering (Windows round 40)
+        // The candidate's own stories (Windows 2026-11-29 story bank), read off the main thread.
+        StoryBank.fileURL = engine.appDataFolder.appendingPathComponent("story-bank.json")
+        StoryBank.load()
         // Apply the persisted Stealth Mode setting to the window immediately — default is
         // ON, so a fresh install is invisible to screen sharing/recording from the first
         // frame, not just after the user finds a toggle somewhere.
@@ -3556,10 +3578,10 @@ class MainViewModel {
 
     /// The messages an answer to `q` is asked with. One place, so the early request and the real one are the same bytes.
     private func answerMessages(for q: String, resumeFacts: String, qType: QuestionType, isDrill: Bool) -> [[String: String]] {
+        // The setup answers, company and hints go in as the Windows prompt builder takes them (MAC_CATCHUP 2026-11-30).
+        applyScreeningAnswers(to: PromptBuilder.shared)
         let messages = PromptBuilder.shared.buildMessages(resumeFacts: resumeFacts, currentQuestion: q,
-                                                          qTypeHint: qType, drillDownHint: isDrill,
-                                                          jobContext: jobContext,
-                                                          hints: liveHints, screening: screeningContext)
+                                                          qTypeHint: qType, drillDownHint: isDrill)
         return messages.compactMap { dict in
             guard let role = dict["role"], let content = dict["content"] else { return nil }
             return ["role": role, "content": content]
@@ -6295,10 +6317,12 @@ class MainViewModel {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return "" }
         if trimmed.lowercased().hasPrefix("[screen") { return trimmed }
-        let cleaned = AutoTurnDetector.withoutCandidateTail(
+        // Spoken lead-ins, hesitation sounds and a word said twice go last (Windows overnight rounds 2 and 31), so "Next one
+        // is, what is a deadlock?" reaches the rules as "What is a deadlock?".
+        let cleaned = PromptBuilder.dropSpokenLeadIn(AutoTurnDetector.withoutCandidateTail(
             AutoTurnDetector.stripTrailingStalls(
                 AutoTurnDetector.stripLeadingPleasantries(
-                    AutoTurnDetector.collapseRepeats(trimmed))))
+                    AutoTurnDetector.collapseRepeats(trimmed)))))
         let words = cleaned.split(separator: " ")
         return words.count > 150 ? words.suffix(150).joined(separator: " ") : cleaned
     }
@@ -6315,7 +6339,9 @@ class MainViewModel {
         // adjectives with U+2011 constantly: "statically‑typed", "key‑value", "real‑time". It
         // renders as a hyphen that refuses to wrap, which throws the whole compound onto its
         // own line in the narrow overlay. Windows a191a81.
-        let text = text.replacingOccurrences(of: "\u{2011}", with: "-")
+        // The model's own note about the format, and an empty MORE TO SAY said in words ("No MORE TO SAY"), come off first:
+        // split at the marker, "(Note: No MORE TO SAY section needed.)" showed "section needed.)" as a point (Windows round 97).
+        let text = AnswerClosers.stripFormatNotes(text).replacingOccurrences(of: "\u{2011}", with: "-")
                        .replacingOccurrences(of: "\u{2012}", with: "-")
                        .replacingOccurrences(of: "\u{2212}", with: "-")
         let parts = text.components(separatedBy: Self.moreToSayMarker)

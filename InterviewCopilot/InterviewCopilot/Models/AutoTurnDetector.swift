@@ -272,6 +272,10 @@ struct AutoTurnDetector {
                 let after = lead.dropFirst(o.count)
                 guard after.isEmpty || after.first == " " || after.first == "," ||
                       after.first == "." || after.first == "?" || after.first == "!" else { continue }
+                // A thanks followed by "for" or "to" is kept (Windows rounds 30 and 31): "Thank you for your time." is the
+                // goodbye, "Thanks to garbage collection..." is the topic. A whole "Thank you for that." goes later, with the
+                // other spoken lead-ins (PromptBuilder.dropSpokenLeadIn).
+                if o.hasPrefix("thank"), after.range(of: #"^ (?:so much |very much |a lot )?(?:for|to)\b"#, options: .regularExpression) != nil { continue }
                 out = trimmingFront(out.dropFirst(o.count))
                 changed = true
                 break
@@ -1100,6 +1104,15 @@ struct AutoTurnDetector {
                                         "mhm", "uh huh", "got it", "sure", "correct"]
         if backchannel.contains(normalized) { return false }
 
+        // Windows rounds 46, 19 and 37 (AutoTurnRules.IsLikelyCompleteQuestion): "Any example", "And the downside" heard
+        // without a question mark, and Hinglish questions ("Apna introduction do", "Java mein polymorphism kya hai"), waited
+        // for Space. Never "For example, ...": the candidate's own answers say it.
+        let core = PromptBuilder.stripLeadingDiscourse(q)
+        let coreWords = Self.hinglishWords(core)
+        if coreWords.count >= 2 && PromptBuilder.isShortFollowUp(core) && !core.rxHas(#"^\W*for example\b"#, .caseInsensitive) { return true }
+        if Self.isHinglishQuestionToCandidate(coreWords) { return true }
+        if Self.isHinglishInterviewQuestion(core) { return true }
+
         // A self-correction is only a REJECTION when it is all the speaker has said. The
         // transcript accumulates across a turn, so "no, no, I'm asking . you're looking
         // for C2C or W2 . are you there?" begins with a correction and then contains the
@@ -1209,4 +1222,61 @@ struct AutoTurnDetector {
         guard let last = q.last, last == "." || last == "!" else { return false }
         return words.count >= 5 && q.count >= 20
     }
+
+    // ── Hinglish questions in Auto (Windows AutoTurnRules, rounds 19 and 37) ──────────────────────────────────────────
+
+    static func hinglishWords(_ s: String) -> [String] { s.lowercased().rxMatches(#"[\p{L}\p{N}']+"#).map { $0.value } }
+
+    /// A Hinglish question or request to the candidate: all three of a Hindi "you", a Hindi question or request word, and a
+    /// topic word that is not everyday Hindi, so side talk ("Tum kya kar rahe ho yaar") stays unanswered (Windows round 19).
+    static func isHinglishQuestionToCandidate(_ words: [String]) -> Bool {
+        guard words.count >= 3 else { return false }
+        let you = words.contains { hinglishYou.contains($0) }
+        let asks = words.contains { hinglishAsk.contains($0) }
+        let topic = words.contains { $0.count >= 4 && !hinglishYou.contains($0) && !hinglishAsk.contains($0) && !everydayHindi.contains($0) }
+        return you && asks && topic
+    }
+
+    /// A Hinglish interview question with no Hindi "you" (Windows round 37): only the shapes PromptBuilder.hinglishForType
+    /// knows, and a "what is X" / "explain X" needs a topic that is not everyday talk ("Time kya hai" is left alone).
+    static func isHinglishInterviewQuestion(_ text: String) -> Bool {
+        let english = PromptBuilder.hinglishForType(text)
+        if english == text || english == "Are you able to do this?" { return false }
+        guard let topic = english.rxMatch(#"^(?:What is the difference between |What is |How does |Explain |Write |Tell me about (?!yourself|a time))(.+?)(?: work)?[?.]$"#) else { return true }
+        return hinglishWords(topic.g(1)).contains { w in
+            w.count >= 3 && !commonWords.contains(w) && !everydayHindi.contains(w) && !hinglishYou.contains(w) && !hinglishAsk.contains(w) && !sideTalkTopics.contains(w)
+        }
+    }
+
+    private static let sideTalkTopics: Set<String> = [
+        "time", "date", "din", "plan", "scene", "problem", "issue", "matter", "baat", "naam", "status", "update", "news",
+        "score", "match", "weather", "mausam", "price", "rate", "kimat", "keemat", "address", "khabar", "haal", "game",
+        "movie", "film", "song", "gaana", "khana", "chai", "coffee", "paani", "pani", "yeh", "woh", "isme", "usme", "iska",
+        "uska", "inka", "unka", "mummy", "papa", "bhaiya", "didi", "ghar", "office", "bhai", "and", "the",
+    ]
+    private static let hinglishYou: Set<String> = [
+        "aap", "aapka", "aapke", "aapki", "aapko", "aapne", "apna", "apne", "apni", "apko", "apka", "apke", "apki",
+        "tum", "tumhara", "tumhare", "tumhari", "tumne", "tumko", "tera", "tere", "teri",
+    ]
+    private static let hinglishAsk: Set<String> = [
+        "kya", "kyun", "kyon", "kaise", "kitna", "kitne", "kitni", "kab", "kaun", "kahan", "kaunsa", "konsa",
+        "batao", "bataiye", "bataye", "bataen", "samjhao", "samjhaiye", "samjhaye", "do", "dijiye", "dijie",
+        "kijiye", "karo", "likho", "likhiye", "dikhao", "dikhaiye", "bolo", "boliye",
+    ]
+    private static let everydayHindi: Set<String> = [
+        "kar", "rahe", "raha", "rahi", "mein", "main", "baare", "yaar", "bhai", "abhi", "accha", "acha", "theek", "thik",
+        "nahi", "nahin", "haan", "toh", "bhi", "aur", "wala", "wali", "wale", "chahiye", "pani", "khana", "ghar", "kuch",
+        "sab", "kaam", "hain", "hota", "hoti", "hote", "tha", "thi", "the", "gaya", "gayi", "liye", "saath", "pehle",
+        "baad", "aaj", "kal", "bahut", "zyada", "thoda", "sirf", "matlab", "waise", "ekdum", "bilkul", "sahi", "galat",
+        "kaha", "suno", "dekho", "chalo", "jaldi", "hello",
+    ]
+    private static let commonWords: Set<String> = [
+        "a", "an", "the", "and", "or", "but", "if", "so", "to", "of", "in", "on", "at", "by", "for", "with",
+        "from", "into", "about", "as", "is", "are", "was", "were", "be", "been", "am", "do", "does", "did",
+        "have", "has", "had", "can", "could", "would", "will", "should", "may", "might", "must",
+        "i", "i'm", "i've", "me", "my", "we", "our", "us", "you", "your", "you're", "they", "them", "their",
+        "it", "it's", "its", "this", "that", "these", "those", "what", "which", "who", "how", "when", "where",
+        "why", "there", "here", "not", "no", "yes", "all", "any", "some", "more", "most", "also", "just",
+        "than", "then", "very", "really", "work", "use", "used", "using", "like", "make", "get", "need",
+    ]
 }
