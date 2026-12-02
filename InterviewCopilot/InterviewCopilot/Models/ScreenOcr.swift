@@ -62,6 +62,21 @@ nonisolated enum ScreenOcr {
         return letters < OcrLayout.minUsefulChars ? nil : text
     }
 
+    /// The size a capture is scaled to before it is uploaded. The words read in place of a picture are read at
+    /// this same size, so sending words instead never means reading a different picture. Nil for an empty image.
+    /// Never upscales; a window is capped by its longest edge, a whole screen by both edges (the reasons are with
+    /// the caps in MainViewModel).
+    static func uploadSize(width: Int, height: Int, wholeScreen: Bool,
+                           maxEdge: Double = 1536, maxShortEdgeWhole: Double = 1100,
+                           maxLongEdgeWhole: Double = 2560) -> (width: Int, height: Int)? {
+        let w = Double(width), h = Double(height)
+        guard w > 0, h > 0 else { return nil }
+        let shortEdge = min(w, h), longEdge = max(w, h)
+        let scale = wholeScreen ? min(1.0, maxShortEdgeWhole / shortEdge, maxLongEdgeWhole / longEdge)
+                                : min(1.0, maxEdge / longEdge)
+        return (max(1, Int((w * scale).rounded())), max(1, Int((h * scale).rounded())))
+    }
+
     private static func scaledIfLarge(_ image: CGImage) -> CGImage {
         let longest = max(image.width, image.height)
         guard longest > maxSide else { return image }
