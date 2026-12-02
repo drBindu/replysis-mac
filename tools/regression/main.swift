@@ -464,6 +464,11 @@ do {   // waking with an expired key and no Wi-Fi yet (owner's Mac, 2026-10-21 0
     check(RecoveryPolicy.wakeNeedsFreshKey(key: "k", expiry: now.addingTimeInterval(-60), now: now), "after a wake, an expired key is renewed")
     check(RecoveryPolicy.wakeNeedsFreshKey(key: "k", expiry: now.addingTimeInterval(90), now: now), "after a wake, a key with 90 s left is renewed")
     check(!RecoveryPolicy.wakeNeedsFreshKey(key: "k", expiry: now.addingTimeInterval(1800), now: now), "after a wake, a key with half an hour left is kept")
+    // Security audit 2026-12-01: a sign-in refresh or a speech key that comes back after a sign-out or another sign-in is dropped.
+    check(RecoveryPolicy.answerStillApplies(askedAs: "rt-1", now: "rt-1"), "sign-in: a refresh answer for the same sign-in is taken in")
+    check(!RecoveryPolicy.answerStillApplies(askedAs: "rt-1", now: ""), "sign-in: a refresh answer after a sign-out is dropped (never written back to the Keychain)")
+    check(!RecoveryPolicy.answerStillApplies(askedAs: "rt-1", now: "rt-2"), "sign-in: a refresh answer after another person signed in is dropped")
+    check(!RecoveryPolicy.answerStillApplies(askedAs: "", now: ""), "sign-in: nothing asked by nobody is ever taken in")
 }
 do {   // problem reports: stealth first, engine technical lines only, the signed-in email (Windows 2026-10-21/22)
     let p = ClientErrorReporter.payload(kind: "x", message: "m", version: "1", os: "o", stealth: "STEALTH: on",
@@ -585,6 +590,7 @@ check(AccountScope.isPersonal("resume.txt") && AccountScope.isPersonal("job.json
       && AccountScope.isPersonal("resumes") && AccountScope.isPersonal("hints.txt") && AccountScope.isPersonal("vocab.txt"), "resume, job details, hints, vocabulary and interviews are personal")
 check(!AccountScope.isPersonal("settings.json") && !AccountScope.isPersonal("onboarding_seen") && !AccountScope.isPersonal("pause.flag")
       && !AccountScope.isPersonal("sysaudio.pcm") && !AccountScope.isPersonal("account.id"), "settings and engine files belong to the machine")
+check(AccountScope.isPersonal("latest.txt"), "the engine's last transcript is the previous person's words and is cleared when another person signs in")
 // ── Past Sessions: what an interview's transcript says about it ──
 let transcriptSample = """
 SESSION 7 | ai | 2026-10-01 03:31 | RESUME: Candidate
