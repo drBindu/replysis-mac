@@ -74,11 +74,12 @@ enum OAuthLoopback {
     /// Blocks until this attempt's answer arrives, or `timeout` passes. Closes the socket. Every accepted
     /// connection is read on its own thread, so a silent spare one never holds up the real one.
     static func waitForCallback(serverFd: Int32, expectedState: String, timeout: TimeInterval,
-                                successHTML: String, failHTML: String, readTimeout: Int = 10) -> Callback? {
+                                successHTML: String, failHTML: String, readTimeout: Int = 10,
+                                isCancelled: @escaping () -> Bool = { false }) -> Callback? {
         defer { Darwin.close(serverFd) }
         let result = Result()
         let deadline = Date().addingTimeInterval(timeout)
-        while Date() < deadline, result.callback == nil {
+        while Date() < deadline, result.callback == nil, !isCancelled() {
             var pfd = pollfd(fd: serverFd, events: Int16(POLLIN), revents: 0)
             guard poll(&pfd, 1, 250) > 0 else { continue }
             let client = accept(serverFd, nil, nil)

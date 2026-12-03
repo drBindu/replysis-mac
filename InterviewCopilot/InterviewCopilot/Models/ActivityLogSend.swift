@@ -16,6 +16,7 @@ extension ActivityLog {
     nonisolated(unsafe) private static var fileURL: URL?
     nonisolated(unsafe) private static var userId = ""
     nonisolated(unsafe) private static var version = ""
+    nonisolated(unsafe) private static var lastRecorded: [String: Int64] = [:]
     // Main thread only.
     nonisolated(unsafe) private static var testServer = false
     nonisolated(unsafe) private static var pausedUntil: Date?
@@ -33,6 +34,10 @@ extension ActivityLog {
         let t = Int64((Date().timeIntervalSince1970 * 1000).rounded())
         let clean = cleanProps(props)
         queue.async {
+            if let key = throttleKey(event, clean) {
+                guard mayRecord(key, at: t, last: lastRecorded) else { return }
+                lastRecorded[key] = t
+            }
             guard var e = makeEvent(name: event, props: clean, t: t, uid: userId, sessionId: sessionId, version: version) else { return }
             e[seqKey] = nextSeq; nextSeq += 1
             pending = trimmed(pending + [e])
@@ -131,13 +136,25 @@ extension ActivityLog {
               session.isLoggedIn, !session.userId.isEmpty, !session.isGuestSession else { return }
         sending = true
         defer { sending = false }
+        // Another account's leftovers (a sign out whose last send did not get through) are dropped, never sent under this sign in.
+        let dropped = queue.sync { () -> Int in
+            let kept = keepingOnly(pending, uid: uid)
+            defer { if kept.count != pending.count { pending = kept; dirty = true; persistIfDirty() } }
+            return pending.count - kept.count
+        }
+        if dropped > 0 { dlog("ACTIVITY: dropped \(dropped) events of an account that signed out", tag: "ACTIVITY") }
         if session.idToken.isEmpty || session.tokenNeedsRefresh { _ = await session.tryRefreshAsync() }
         for _ in 0..<5 {   // at most 1,000 events a tick; the rest go on the next one
             let (events, last) = queue.sync { (batch(pending), lastSeq(ofBatchIn: pending)) }
             guard let last, !events.isEmpty else { return }
             var status = await post(events, token: session.idToken)
-            if outcome(status: status) == .refreshAndRetry, await session.tryRefreshAsync() {
-                status = await post(events, token: session.idToken)
+            if outcome(status: status) == .refreshAndRetry {
+                if await session.tryRefreshAsync() { status = await post(events, token: session.idToken) }
+                if outcome(status: status) == .refreshAndRetry {
+                    pausedUntil = Date().addingTimeInterval(refusedPauseSeconds)
+                    dlog("ACTIVITY: sign in refused (401 after one refresh); kept on disk, trying again in 10 minutes", tag: "ACTIVITY")
+                    return
+                }
             }
             switch outcome(status: status) {
             case .sent:
@@ -154,8 +171,35 @@ extension ActivityLog {
         }
     }
 
-    @MainActor private static func post(_ events: [[String: Any]], token: String) async -> Int? {
-        guard let request = request(backendUrl: AppConfig.backendUrl, token: token, events: events) else { return nil }
+    /// The person is signing out. Waits up to 5 s for a send in progress, sends that account's events with its own token, then drops
+    /// whatever of that account is left, so nothing of it goes out under the next person's sign in (Windows MAC_CATCHUP 2026-11-16).
+    /// Call before the session is cleared, after record("signed_out").
+    @MainActor static func signingOut(uid: String, token: String) async {
+        guard !uid.isEmpty else { return }
+        let deadline = Date().addingTimeInterval(signOutWaitSeconds)
+        while sending, Date() < deadline { try? await Task.sleep(nanoseconds: 100_000_000) }
+        if !sending, !token.isEmpty, maySend(enabled: sendingEnabled, testServer: testServer, pausedUntil: pausedUntil, now: Date()) {
+            sending = true
+            defer { sending = false }
+            for _ in 0..<5 {
+                let (events, last) = queue.sync { () -> ([[String: Any]], Int?) in let mine = ofAccount(pending, uid: uid); return (batch(mine), lastSeq(ofBatchIn: mine)) }
+                guard let last, !events.isEmpty, Date() < deadline else { break }
+                guard outcome(status: await post(events, token: token, timeout: max(0.5, deadline.timeIntervalSinceNow))) == .sent else { break }
+                queue.sync { pending = pending.filter { ($0["uid"] as? String) != uid || (($0[seqKey] as? Int) ?? Int.max) > last }; dirty = true }
+            }
+        }
+        let left = queue.sync { () -> Int in
+            let before = pending.count
+            pending = pending.filter { ($0["uid"] as? String) != uid }
+            dirty = true; persistIfDirty()
+            return before - pending.count
+        }
+        dlog("ACTIVITY: signed out; \(left) events of that account not sent and dropped", tag: "ACTIVITY")
+    }
+
+    @MainActor private static func post(_ events: [[String: Any]], token: String, timeout: TimeInterval? = nil) async -> Int? {
+        guard var request = request(backendUrl: AppConfig.backendUrl, token: token, events: events) else { return nil }
+        if let timeout { request.timeoutInterval = timeout }
         do {
             let (_, response) = try await URLSession.shared.data(for: AppIdentity.label(request))
             return (response as? HTTPURLResponse)?.statusCode

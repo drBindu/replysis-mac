@@ -22,7 +22,8 @@ APP = os.path.expanduser(sys.argv[1]) if len(sys.argv) > 1 else os.path.expandus
 QUICK = "--quick" in sys.argv
 HOME = os.path.expanduser("~")
 LOG = f"{HOME}/Library/Logs/InterviewCopilot-debug.log"
-DATA = f"{HOME}/Library/Application Support/InterviewCopilot"
+DATA = "/tmp/glass/lab/data-soak"   # never the real data folder (see tools/run-regressions.sh DATA CHECK)
+os.makedirs(DATA, exist_ok=True)
 SETTINGS = f"{DATA}/settings.json"
 OUT = f"{HOME}/replysis-soak"
 os.makedirs(OUT, exist_ok=True)
@@ -126,11 +127,12 @@ def restore():
 def main():
     signal.signal(signal.SIGTERM, lambda *a: (restore(), sys.exit(1)))
     existing = glob_crash()
+    if not os.path.exists(SETTINGS): json.dump({}, open(SETTINGS, "w"))
     shutil.copy(SETTINGS, f"{OUT}/settings.before.json")
     s = json.load(open(SETTINGS)); s["listeningMode"] = "auto"; json.dump(s, open(SETTINGS, "w"))
     subprocess.run(["osascript", "-e", 'tell application id "com.bindualekhya.InterviewCopilot" to quit'], capture_output=True); time.sleep(2)
     mark = log_len()
-    subprocess.Popen(["open", "-n", "--env", "REPLYSIS_FLOW_SCRIPT=watch", APP])
+    subprocess.Popen(["open", "-n", "--env", "REPLYSIS_FLOW_SCRIPT=watch", "--env", f"REPLYSIS_DATA_DIR={DATA}", APP])
     say_("launched; waiting for speech to come online")
     if not wait_for(r"STATUS: ONLINE", mark, 60):
         say_("the speech engine never came online in 60 s"); restore(); sys.exit(2)

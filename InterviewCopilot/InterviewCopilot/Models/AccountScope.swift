@@ -30,6 +30,11 @@ enum AccountScope {
         if ["resume.txt", "job.json", "hints.txt", "vocab.txt", "resumes"].contains(name) { return true }
         if name.hasPrefix("interview_") && name.hasSuffix(".txt") { return true }   // transcripts
         if name.hasPrefix("recording") { return true }                              // session audio
+        // The engine's last transcript: what the interviewer said in the previous person's last session, left on disk after it.
+        if name == "latest.txt" { return true }
+        // The candidate's own stories (and a copy kept aside when unreadable): the next person's answers were grounded on the
+        // previous person's projects and conflicts (review 2026-12-02).
+        if name == "story-bank.json" || name.hasPrefix("story-bank.unreadable-") { return true }
         return false
     }
 }

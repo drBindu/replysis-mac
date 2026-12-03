@@ -44,6 +44,12 @@ cmd phoneonly-on; sleep 1; cmd start; sleep 3
 S=$(state); echo "$S" | grep -q "phoneonly=true" && ok "Start hides Replysis on this Mac" || { no "not hidden"; echo "        $S" | cut -c1-260; }
 echo "$S" | grep -q "auto=true" && ok "and switches to Auto (nobody can press Space on a hidden window)" || no "still Manual"
 grep -q '"phoneOnly":true' "$DATA/settings.json" && ok "the setting is saved" || no "the setting was not saved"
+echo "$S" | grep -q "panelshown=false" && ok "the window is really hidden" || no "the window still shows"
+# Brought back from the Dock, then a new interview: it must hide again (review 2026-12-02: the flag stayed set, so it did not).
+cmd reopen; sleep 1; S=$(state)
+echo "$S" | grep -q "phoneonly=false" && echo "$S" | grep -q "panelshown=true" && ok "the Dock brings it back and it counts as shown" || { no "the Dock reopen left it marked hidden"; echo "        $S" | cut -c1-260; }
+cmd back; sleep 2; cmd start; sleep 3; S=$(state)
+echo "$S" | grep -q "phoneonly=true" && echo "$S" | grep -q "panelshown=false" && ok "the next interview hides it again" || { no "the next interview stayed on the Mac"; echo "        $S" | cut -c1-260; }
 stop
 
 [ $fail -eq 0 ] && echo "COMPANION: all checks passed" || echo "COMPANION: FAILED"

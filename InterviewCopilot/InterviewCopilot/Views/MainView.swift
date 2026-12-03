@@ -20,6 +20,7 @@ struct MainView: View {
     @State private var resumeSaveTimer: Timer?
     @State private var resumeOpen = true   // false = collapsed to a compact "loaded" card
     @State private var showResumeLibrary = false
+    @State private var showStoryBank = false
     @FocusState private var focusedField: FocusField?
     @State private var jobSaveTimer: Timer?
     @State private var resumeParseError = ""
@@ -105,6 +106,7 @@ struct MainView: View {
         .sheet(isPresented: $showSettings)  { SettingsView() }
         .sheet(isPresented: Bindable(vm).sessionsOpen)  { SessionsView() }
         .sheet(isPresented: $showDebugLog)  { DebugLogView() }
+        .sheet(isPresented: $showStoryBank) { StoryBankView() }
         // First-run permission explainer (fixed-size sheet so it can never stretch the
         // window). Shown only when something is still undecided — see
         // MainViewModel.checkAndRequestPermissions. Blocks swipe-to-dismiss only until the
@@ -786,7 +788,7 @@ struct MainView: View {
     func resumeLibraryPopover() -> some View {
         let names = vm.savedResumes
         return VStack(alignment: .leading, spacing: 0) {
-            Text("SAVED RESUMES")
+            Text("Saved resumes")
                 .font(.system(size: 10, weight: .bold)).tracking(1)
                 .foregroundColor(Color(hex: "#64748b"))
                 .padding(.horizontal, 14).padding(.top, 12).padding(.bottom, 8)
@@ -963,7 +965,7 @@ struct MainView: View {
         } label: {
             HStack(spacing: 5) {
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(label.uppercased())
+                    Text(label)
                         .font(.system(size: 8, weight: .bold)).tracking(0.6)
                         .foregroundColor(Color(hex: "#4b5563"))
                     Text(binding.wrappedValue)
@@ -1071,7 +1073,7 @@ struct MainView: View {
                 HStack {
                     // Both voices arrive here since the modes merged, so the box is not labelled
                     // as either speaker.
-                    Text("TRANSCRIPT")
+                    Text("Transcript")
                         .font(.system(size: 9, weight: .bold))
                         .foregroundColor(Color(hex: "#2A4A6A"))
 
@@ -1540,7 +1542,7 @@ struct AnswerContentView: View {
                 case .header(let title):
                     HStack(spacing: 7) {
                         Rectangle().fill(Color(hex: "#38bdf8")).frame(width: 3, height: 13).cornerRadius(2)
-                        Text(title.uppercased())
+                        Text(AnswerLayout.sentenceCase(title))
                             .font(.system(size: 11, weight: .bold)).tracking(0.6)
                             .foregroundColor(Color(hex: "#7dd3fc"))
                     }
@@ -1608,7 +1610,7 @@ struct CodeBlockView: View {
         VStack(alignment: .leading, spacing: 0) {
             // Top bar: language tag + copy
             HStack {
-                Text(language.isEmpty ? SyntaxHighlighter.detectLanguage(code) : language.uppercased())
+                Text(language.isEmpty ? SyntaxHighlighter.detectLanguage(code) : AnswerLayout.languageLabel(language))
                     .font(.system(size: 9, weight: .bold)).tracking(0.6)
                     .foregroundColor(Color(hex: "#64748b"))
                 Spacer()
@@ -1902,19 +1904,29 @@ extension MainView {
                 setupSectionTitle("Upload your resume", "Answers use your real experience, projects and tools.")
                 resumeSetupCard
                 savedResumesButton
+                // "Your stories" under Resume, as Windows (2026-11-29 story bank).
+                Button(action: { showStoryBank = true }) {
+                    HStack(spacing: 6) {
+                        Image(systemName: "text.book.closed").font(.system(size: 11))
+                        Text("Your stories").font(.system(size: 12, weight: .medium))
+                    }
+                    .foregroundColor(Color(hex: "#94A3B8"))
+                }
+                .buttonStyle(.plain)
+                .help("Real projects, conflicts, failures and wins in your own words, used when a question fits one")
             }
 
             VStack(alignment: .leading, spacing: 10) {
                 setupSectionTitle("Add the company and role", "Tailors answers to this role.")
                 setupTextField("e.g. Google, Stripe, Amazon", text: Bindable(vm).companyName, focus: .company) { scheduleJobSave() }
-                setupFieldLabel("JOB DESCRIPTION")
+                setupFieldLabel("Job description")
                 jobDescriptionEditor
             }
 
             VStack(alignment: .leading, spacing: 10) {
                 if vm.isIndia {
                     // India asks notice period, other offers and pay first, not work authorization (Windows item 56). Detected, never chosen.
-                    setupFieldLabel("NOTICE PERIOD AND OFFERS")
+                    setupFieldLabel("Notice period and offers")
                     HStack(spacing: 7) {
                         screeningPicker("Work type", ScreeningOptions.indiaWorkType, Bindable(vm).inWorkType)
                         screeningPicker("Notice period", ScreeningOptions.indiaNotice, Bindable(vm).inNotice)
@@ -1926,7 +1938,7 @@ extension MainView {
                     setupFieldLabel("What you want")
                     setupTextField("e.g. current 12 LPA, expecting 18 LPA", text: Bindable(vm).inPay, focus: .pay) { scheduleJobSave() }
                 } else {
-                    setupFieldLabel("WORK AUTHORIZATION")
+                    setupFieldLabel("Work authorization")
                     HStack(spacing: 7) {
                         screeningPicker("Work type", MainViewModel.workTypeOptions, Bindable(vm).workType)
                         screeningPicker("Authorization", MainViewModel.workAuthOptions, Bindable(vm).workAuth)
@@ -1994,7 +2006,7 @@ extension MainView {
                     .font(.system(size: 11)).foregroundColor(setupMuted)
             }
 
-            setupChoiceGroup("WHEN TO ANSWER") {
+            setupChoiceGroup("When to answer") {
                 setupChoiceCard(icon: "bolt.fill", title: "Auto",
                                 selected: vm.listeningMode == .auto,
                                 action: { vm.setListeningMode(.auto, via: "setup") }) {
@@ -2007,7 +2019,7 @@ extension MainView {
                 }
             }
 
-            setupChoiceGroup("ANSWER LENGTH") {
+            setupChoiceGroup("Answer length") {
                 setupChoiceCard(icon: "text.alignleft", title: "Short",
                                 selected: !vm.answerDetailed,
                                 action: { vm.setAnswerDetailed(false) }) {

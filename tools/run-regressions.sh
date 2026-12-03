@@ -5,11 +5,9 @@ SRC="$ROOT/InterviewCopilot/InterviewCopilot/Models"
 BUILD="$(mktemp -d /private/tmp/replysis-regression.XXXXXX)"
 trap 'rm -rf "$BUILD"' EXIT
 xcrun swiftc -module-cache-path "$BUILD/cache" \
-  "$SRC/AutoTurnDetector.swift" "$SRC/PromptBuilder.swift" "$SRC/PlanFacts.swift" "$SRC/ListeningProblems.swift" "$SRC/RecoveryPolicy.swift" "$SRC/Gzip.swift" "$SRC/TranscriptTyping.swift" "$SRC/VocabTerms.swift" "$SRC/AccountScope.swift" "$SRC/SessionInsights.swift" "$SRC/UplinkGovernor.swift" "$SRC/OcrLayout.swift" "$SRC/AnswerClosers.swift" "$SRC/AnswerLayout.swift" "$SRC/CaptureTarget.swift" "$SRC/Clipboard.swift" "$SRC/ScreenOcr.swift" "$SRC/OAuthLoopback.swift" "$SRC/ClosingMarker.swift" "$SRC/AppIdentity.swift" "$SRC/PresencePing.swift" "$SRC/ClientErrorReporter.swift" "$SRC/ScreeningOptions.swift" "$SRC/MinutesBalance.swift" \
-  "$SRC/GlobalHotkey.swift" "$SRC/AppNotifications.swift" \
-  "$SRC/AudioInputRoute.swift" "$SRC/StealthSelfTestRules.swift" "$SRC/ListeningMode.swift" "$SRC/ResumeParser.swift" "$SRC/SignInMessages.swift" "$SRC/UpdateNoticeRules.swift" "$SRC/LanguageRules.swift" "$SRC/ActivityLog.swift" \
-  "$ROOT/tools/regression/main.swift" -o "$BUILD/regressions"
-"$BUILD/regressions"
+  "$SRC/AccountScope.swift" "$SRC/ActivityLog.swift" "$SRC/AnswerClosers.swift" "$SRC/AnswerLayout.swift" "$SRC/AppIdentity.swift" "$SRC/AppNotifications.swift" "$SRC/AudioInputRoute.swift" "$SRC/AutoTurnDetector.swift" "$SRC/CaptureTarget.swift" "$SRC/ClientErrorReporter.swift" "$SRC/Clipboard.swift" "$SRC/ClosingMarker.swift" "$SRC/DeveloperOverrides.swift" "$SRC/FreezeRules.swift" "$SRC/EngineRestartPolicy.swift" "$SRC/GlobalHotkey.swift" "$SRC/Gzip.swift" "$SRC/InstantReplies.swift" "$SRC/LanguageRules.swift" "$SRC/ListeningMode.swift" "$SRC/ListeningProblems.swift" "$SRC/MinutesBalance.swift" "$SRC/OAuthLoopback.swift" "$SRC/OcrLayout.swift" "$SRC/PlanFacts.swift" "$SRC/PresencePing.swift" "$SRC/PromptBuilder.swift" "$SRC/RecoveryPolicy.swift" "$SRC/ResumeParser.swift" "$SRC/ScreenOcr.swift" "$SRC/ScreeningOptions.swift" "$SRC/SessionInsights.swift" "$SRC/SignInMessages.swift" "$SRC/StealthSelfTestRules.swift" "$SRC/StoryBank.swift" "$SRC/StoryEmbedder.swift" "$SRC/TextRx.swift" "$SRC/TranscriptTyping.swift" "$SRC/UpdateNoticeRules.swift" "$SRC/UplinkGovernor.swift" "$SRC/VocabTerms.swift" \
+  "$ROOT/tools/regression/main.swift" "$ROOT/tools/regression/windows_answer_extras.swift" "$ROOT/tools/regression/windows_interview_turns.swift" "$ROOT/tools/regression/windows_routing_sweep.swift" "$ROOT/tools/regression/windows_shims.swift" -o "$BUILD/regressions"
+"$BUILD/regressions" "$ROOT/InterviewCopilot/InterviewCopilot/ViewModels/MainViewModel.swift"
 
 # Customer-visible text follows the owner's copy rules: no dashes and no middle dots in anything a
 # person reads (Views, and the messages the view model puts on screen). Comments and log lines are
@@ -28,7 +26,7 @@ for info in "Nothing heard yet" "Your minutes are almost over" "Invite link copi
   if grep -A3 "showAlert(title: \"$info\"" "$VM" | grep -q "reportAs:"; then echo "REPORT CHECK FAILED: the information banner '$info' is reported as a problem"; exit 1; fi
 done
 grep -q 'reportAs: ListeningProblems.reportKind(kind)' "$VM" || { echo "REPORT CHECK FAILED: speech problems are not reported by kind"; exit 1; }
-grep -q 'reportAs: "no-microphone-minor"' "$VM" || { echo "REPORT CHECK FAILED: no microphone is not reported as minor"; exit 1; }
+grep -q 'reportProblem("no-microphone-minor"' "$VM" || { echo "REPORT CHECK FAILED: no microphone is not reported as minor"; exit 1; }
 echo "REPORT CHECK: banners are reported by kind, information banners not at all"
 
 # The sign-in page (Windows bug rounds 1 and 32): fields and icon buttons carry names for VoiceOver, a closed window reports
@@ -51,6 +49,11 @@ grep -q 'mkfifo(path, 0o600)' "$SRC/SystemAudioTapper.swift" || { echo "SECURITY
 grep -q 'posixPermissions: 0o700], ofItemAtPath: dir.path' "$SRC/SpeechmaticsEngine.swift" || { echo "SECURITY CHECK FAILED: the engine folder is not the user's only"; exit 1; }
 if grep -nE '"/tmp/|NSTemporaryDirectory\(\)' "$SRC/SpeechmaticsEngine.swift" "$SRC/SystemAudioTapper.swift"; then echo "SECURITY CHECK FAILED: engine audio or words pass through /tmp"; exit 1; fi
 echo "SECURITY CHECK: audio FIFO 0600 in a folder that is the user's only"
+# A refresh or a speech key answered after a sign-out or another sign-in is dropped, not written back (security audit 2026-12-01).
+[ "$(grep -c 'RecoveryPolicy.answerStillApplies(askedAs: rt, now: self.refreshToken)' "$SRC/UserSession.swift")" -ge 2 ] \
+  && grep -q 'RecoveryPolicy.answerStillApplies(askedAs: askedAs, now: keyAskedAs)' "$SRC/UserSession.swift" \
+  || { echo "SECURITY CHECK FAILED: a sign-in refresh or speech key answered after sign-out is still taken in"; exit 1; }
+echo "SECURITY CHECK: a late refresh or speech key never brings back a signed-out sign-in"
 
 # A crash on the last run is said to admin once on the next launch (Windows bug round 39).
 grep -q 'SentrySDK.lastRunStatus == .didCrash' "$SRC/CrashReporter.swift" && grep -q '"previous-run-crashed"' "$SRC/CrashReporter.swift" || { echo "CRASH CHECK FAILED: the next launch does not report a crash"; exit 1; }
@@ -116,3 +119,77 @@ echo "FLUX CHECK: Deepgram Flux, as Windows"
 # The compact bar window is handed the view model (ModePill reads it from the environment; without it Compact crashed the app).
 grep -q 'AnswerOverlayView(vm: vm).environment(vm)' "$ROOT/InterviewCopilot/InterviewCopilot/Views/CameraOverlayView.swift" || { echo "COMPACT CHECK FAILED: the compact bar window has no view model in its environment"; exit 1; }
 echo "COMPACT CHECK: the compact bar gets the view model"
+
+# No test may ever use the owner's real data folder (2026-12-02: a test signed in as a fake account in the real folder and the
+# app cleared the owner's resume and interviews). Scripts must not name it, and the app sends every test run elsewhere.
+if grep -lE 'Application\\? Support|Application%20Support' "$ROOT"/tests/scenarios/* "$ROOT"/tools/*.sh "$ROOT"/tools/*.py 2>/dev/null | grep -v run-regressions.sh | grep -q .; then
+  echo "DATA CHECK FAILED: a test script names the real Application Support folder:"; grep -lE 'Application\\? Support|Application%20Support' "$ROOT"/tests/scenarios/* "$ROOT"/tools/*.sh "$ROOT"/tools/*.py | grep -v run-regressions.sh; exit 1; fi
+echo "DATA CHECK: no test script names the real data folder; every Debug test run gets its own"
+# Labels in normal case, not capitals (owner, 2026-12-01; Windows 2d5fe7b). The status beside the mic (READY, LISTENING ...) is in the
+# locked top bar and stays; MORE TO SAY stays as Windows keeps it.
+CAPS=$(grep -rnE 'Text\("[A-Z][A-Z ,]{3,}"\)|settingsSection\("[A-Z][A-Z ]{3,}"\)|heading\("[A-Z][A-Z ]{3,}"\)|setupFieldLabel\("[A-Z][A-Z ]{3,}"\)|setupChoiceGroup\("[A-Z][A-Z ]{3,}"\)|\.uppercased\(\)\)' "$VIEWS" \
+  | grep -vE '"MORE TO SAY"|"YOUR INTERVIEW, IN FOCUS"|"STAR"|codeTitles.contains' || true)
+if [ -n "$CAPS" ]; then echo "LABEL CHECK FAILED: a label in capitals:"; echo "$CAPS" | cut -c1-200; exit 1; fi
+echo "LABEL CHECK: labels in normal case"
+
+# Call checks are never answered in Auto, and holds, acknowledgements and call checks get an instant reply with no request
+# (Windows 2026-11-29 and round 24); the engine's dropped unclear speech reaches the diary (2026-11-29).
+[ "$(grep -c 'InstantReplies.isWholeCallCheck' "$VM")" -ge 3 ] && grep -q '"turn_ignored", \["why": "callcheck"\]' "$VM" || { echo "CALL CHECK FAILED: Auto can answer a call check"; exit 1; }
+grep -q 'if let reply = InstantReplies.holdResponse(q) { finishAI(question: q, answer: reply, remember: false); return }' "$VM" || { echo "CALL CHECK FAILED: a hold is sent to the model"; exit 1; }
+grep -q 'InstantReplies.greetingResponse(said: q), remember: false' "$VM" && grep -q 'InstantReplies.smallTalkResponse(said: q), remember: false' "$VM" || { echo "CALL CHECK FAILED: one canned line answers every pleasantry"; exit 1; }
+grep -q '">>> TURN DROPPED"' "$SRC/SpeechmaticsEngine.swift" && grep -q '"turn_ignored", \["why": "unclear"\]' "$SRC/SpeechmaticsEngine.swift" || { echo "CALL CHECK FAILED: dropped unclear speech is not in the diary"; exit 1; }
+grep -q 'ClientErrorReporter.resetHeardCounts()' "$SRC/SpeechmaticsEngine.swift" && grep -q 'detailTail(engineTail, heard)' "$SRC/ClientErrorReporterSend.swift" || { echo "REPORT CHECK FAILED: problem reports do not say what was heard"; exit 1; }
+grep -q 'AnswerLayout.listBullets(prose)' "$VM" || { echo "BULLET CHECK FAILED: spoken list lines can show dashes"; exit 1; }
+echo "CALL CHECK: call checks never answered, holds and pleasantries answered at once, unclear speech and heard counts reported"
+grep -q "let namesTheScreen = PromptBuilder.refersToScreen(q) \&\& !answeredHere" "$VM" || { echo "CALL CHECK FAILED: a call check or hold can read the screen"; exit 1; }
+# Hold-and-go (Windows MAC_CATCHUP 2026-11-29): asked early only after the warm-up ping says the server holds, never for guests,
+# the early request carries X-Answer-Hold, the answer says go at /ask/go, and the diary says whether the early request was used.
+NC="$SRC/NetworkClient.swift"
+grep -q 'value(forHTTPHeaderField: "X-Answer-Hold") != nil' "$NC" && grep -q 'forHTTPHeaderField: "X-Answer-Hold")' "$NC" && grep -q '/api/v1/interview/ask/go' "$NC" \
+  && grep -q 'guard net.serverHoldsAnswers, session.isLoggedIn, !session.isGuestSession' "$VM" \
+  && grep -q '"early": usedEarly' "$VM" && grep -q 'options: \[.sortedKeys\]' "$NC" \
+  || { echo "HOLD CHECK FAILED: early asks are not gated on the server's X-Answer-Hold, or go or the diary prop is missing"; exit 1; }
+echo "HOLD CHECK: asks early only for a server that holds, signed in only; go at /ask/go; answer_shown early=true/false"
+
+# The interviewer is heard whichever output the meeting plays on (Windows overnight round 4, 2026-11-29, where loopback heard only the
+# default output). The Mac's tap is a global process tap: every app's sound, whatever device it plays to; the default output is only the
+# aggregate's clock. It must never be narrowed to one device (tapDesc.deviceUID) or to some processes.
+grep -q 'CATapDescription(monoGlobalTapButExcludeProcesses: \[\])' "$SRC/SystemAudioTapper.swift" && ! grep -qE 'deviceUID *=|MixdownOfProcesses|andDeviceUID' "$SRC/SystemAudioTapper.swift" \
+  || { echo "MEETING AUDIO CHECK FAILED: the tap no longer hears every app on every output"; exit 1; }
+echo "MEETING AUDIO CHECK: a global tap hears every app on every output device"
+
+# Looking at an older answer never drops an answer coming in, spoken or screen (92ec3e5 and spoken_history.sh): every answer
+# stream checks answerStreamEpoch, which browsing does not move.
+VM="$ROOT/InterviewCopilot/InterviewCopilot/ViewModels/MainViewModel.swift"
+if grep -nE 'self\.answerEpoch == epoch' "$VM" >/dev/null; then echo "HISTORY CHECK FAILED: an answer stream still checks answerEpoch, so browsing drops it"; exit 1; fi
+echo "HISTORY CHECK: browsing older answers never drops one coming in"
+
+# A dead engine is restarted WITH the computer's sound; only a tap that will not start falls back to the microphone for the
+# session (review 2026-12-02: any exit latched sysAudioCrashed and the interviewer went unheard). And the tap's read handle is closed.
+SE="$ROOT/InterviewCopilot/InterviewCopilot/Models/SpeechmaticsEngine.swift"
+[ "$(grep -cE 'sysAudioCrashed = true' "$SE")" = "1" ] && grep -B4 -E '^ *sysAudioCrashed = true' "$SE" | grep -q 'else {' \
+  || { echo "TAP LATCH CHECK FAILED: something other than a failed tap start turns the computer's sound off"; exit 1; }
+grep -q 'close(probe)   //' "$ROOT/InterviewCopilot/InterviewCopilot/Models/SystemAudioTapper.swift" || { echo "TAP LATCH CHECK FAILED: the probe handle leaks"; exit 1; }
+echo "TAP LATCH CHECK: a dead engine keeps the computer's sound; the probe handle is closed"
+
+# The candidate's own words are never merged into the question as a continuation while an interviewer is present (review 2026-12-02).
+grep -B1 -A3 'startedWithinWindow || speechBeganWhileLoading || saidBeforeAnswer,' "$VM" | grep -q '!AutoTurnDetector.ignoreCandidateTurn' \
+  || { echo "CONTINUATION CHECK FAILED: the candidate's words can be merged into the question"; exit 1; }
+echo "CONTINUATION CHECK: the candidate's words are never merged into the question"
+
+# Signing out forgets the speech key refusal, so it never blocks the next account (review 2026-12-02).
+grep -A12 'func clear() {' "$SRC/UserSession.swift" | grep -q 'forgetRefusal()' || { echo "SIGN OUT CHECK FAILED: one account's speech refusal blocks the next"; exit 1; }
+echo "SIGN OUT CHECK: a refusal never outlives the account it was for"
+grep -B4 'engine.stop(); session.clear(); setLoggedOutUI()' "$VM" | grep -q 'flushListeningMeterOnExit(synchronously: true)' || { echo "SIGN OUT CHECK FAILED: listening minutes are dropped at sign out"; exit 1; }
+echo "SIGN OUT CHECK: listening minutes are reported before the sign-in is cleared"
+grep -A3 'if self.permissionRelaunchPending, self.appStep != .interview' "$VM" | grep -q 'MainViewModel.relaunchApp()' || { echo "RELAUNCH CHECK FAILED: a permission grant can relaunch the app mid-interview"; exit 1; }
+echo "RELAUNCH CHECK: a permission grant relaunches only outside an interview"
+grep -q 'if via != "phone" {' "$VM" && grep -q 'setListeningMode(.auto, via: "phone")' "$VM" || { echo "PHONE CHECK FAILED: hiding for phone only cancels the answer being written"; exit 1; }
+echo "PHONE CHECK: hiding for phone only keeps the answer being written"
+grep -q 'min(now.timeIntervalSince(start), maxInterval)' "$VM" && grep -A3 'func reconnectAfterWake() {' "$VM" | grep -q 'listeningSince = Date()' \
+  || { echo "METER CHECK FAILED: a sleeping Mac can be billed as listening"; exit 1; }
+echo "METER CHECK: sleep is never billed as listening"
+grep -A8 'let micWasGranted = self.permMicrophone' "$VM" | grep -q 'restartEngineForSettingChange()' || { echo "PERM CHECK FAILED: a microphone allowed later is never used"; exit 1; }
+grep -A8 'Signed out in the middle of an interview' "$VM" | grep -q 'appStep = .setup' || { echo "SIGN OUT CHECK FAILED: the next person can land inside a running interview"; exit 1; }
+grep -A3 'finished and opened in Past sessions' "$VM" | grep -q 'setPhoneOnlyHidden(false' || { echo "PHONE CHECK FAILED: phone only leaves the windows hidden after Finish"; exit 1; }
+echo "FLOW CHECK: a late microphone is used, sign out returns to Setup, Finish shows the windows again"

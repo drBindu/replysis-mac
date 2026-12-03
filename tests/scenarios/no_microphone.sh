@@ -30,6 +30,7 @@ sleep 2
 N=$(grep -c "^CLIENT-ERROR type=Problem.no-microphone-minor" "$OUT")
 [ "$N" = "1" ] && ok "the problem reached admin once (two alerts, one report)" || no "the problem was reported $N times"
 grep "^CLIENT-ERROR type=Problem.no-microphone-minor" "$OUT" | head -1 | grep -q "platform=mac" && grep "^CLIENT-ERROR" "$OUT" | head -1 | grep -q "keys=\['detail', 'frames', 'message', 'os', 'source', 'type', 'user', 'version'\]" && ok "with the same fields as Windows and the Mac platform label" || { grep "^CLIENT-ERROR" "$OUT" | head -2 | cut -c1-240 | sed 's/^/        /'; no "the report is not shaped like Windows'"; }
+grep -q "^CLIENT-ERROR-INPUTS " "$OUT" && ok "the report lists the inputs this Mac had and why each was skipped:$(grep '^CLIENT-ERROR-INPUTS' "$OUT" | head -1 | cut -c20-140)" || no "the report has no input device list"
 grep "^CLIENT-ERROR" "$OUT" | grep -qi "example.test\|@\|/Users/" && no "the report carries an account, an email or a path" || ok "and carries no account, email or path"
 kill $PID $MOCK 2>/dev/null
 [ $fail -eq 0 ] && echo "NO MICROPHONE: all checks passed" || echo "NO MICROPHONE: FAILED"

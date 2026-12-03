@@ -151,6 +151,12 @@ class SpeechmaticsEngine {
     // (missing/corrupt binary, spawn failure). Bounded so a permanently broken install
     // shows an honest error instead of retrying every 3 seconds forever.
     private var consecutiveSpawnFailures = 0
+    // An engine that exits within seconds of starting (microphone busy or still switching, a refused device) was relaunched at
+    // once, forever: a process launch and a "Connecting" that never ended, several times a second (review 2026-12-02). Each such
+    // quick exit doubles the wait before the next start, up to 30 s; an engine that lived longer resets it.
+    private var engineLaunchedAt = Date.distantPast
+    private var quickExits = 0
+    private var restartNotBefore = Date.distantPast
 
     let appDataFolder: URL = {
         let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
@@ -191,6 +197,7 @@ class SpeechmaticsEngine {
 
     func start(smKey: String) {
         startedAt = Date()
+        ClientErrorReporter.resetHeardCounts()   // a problem report counts what THIS engine heard (Windows overnight round 8)
         // The gate lives HERE because six places in MainViewModel call start() directly and
         // none of them consult engineCancelled. After a concurrency refusal each of those
         // paths spawned another engine, and every engine opened another session against an
@@ -406,6 +413,9 @@ class SpeechmaticsEngine {
                 dlog("  Audio mode: \(micGranted ? "BOTH (mic + system tap; mic records only while listening)" : "SYSTEM only (mic not granted yet)")", tag: "SM")
                 startedSysTap = true
             } else {
+                // Only a tap that will not start says the computer's sound is unavailable for this session (a denied permission
+                // must not loop a dialog on every restart). A dead engine is not that: see checkEngine.
+                sysAudioCrashed = true
                 dlog("  in-app tap failed to start → mic-only fallback", tag: "SM")
             }
         }
@@ -531,6 +541,7 @@ class SpeechmaticsEngine {
             return
         }
         consecutiveSpawnFailures = 0
+        engineLaunchedAt = Date()
         enginePid = pid
         isRunning = true
         statusText = "READY"
@@ -611,6 +622,13 @@ class SpeechmaticsEngine {
             // BUG-6 FIX: call checkEngine() immediately rather than waiting up to 3s
             // for the monitor timer — eliminates the dead-transcription window after a crash.
             Task { @MainActor [weak self] in
+                if let self {
+                    let wait = EngineRestartPolicy.waitAfterExit(livedSeconds: Date().timeIntervalSince(self.engineLaunchedAt), quickExits: &self.quickExits)
+                    self.restartNotBefore = Date().addingTimeInterval(wait)
+                    // Quick exits never turn the computer's sound off: a refused key or a busy microphone exit just as fast,
+                    // and dropping the sound for them left the interviewer unheard (tried 2026-12-02, engine_death_keeps_tap).
+                    if wait > 0 { dlog("SM: the engine exited \(self.quickExits) times right after starting; next start in \(Int(wait)) s", tag: "SM") }
+                }
                 self?.isRunning = false
                 // The process is gone, so nothing is transcribing regardless of what the
                 // last STATUS line said. Without this the flag stayed true through every
@@ -719,6 +737,11 @@ class SpeechmaticsEngine {
             for part in line.split(separator: "\n") where part.hasPrefix(">>> SOURCE ") {
                 let who = part.dropFirst(">>> SOURCE ".count).trimmingCharacters(in: .whitespaces)
                 Task { @MainActor [weak self] in self?.onTurnSource?(who) }
+            }
+            // Unclear speech near the microphone the shared engine took off the screen (room voices, another language): for
+            // the admin page, once a minute at most (Windows 2026-11-29 "admin page reports for the new features").
+            if line.contains(">>> TURN DROPPED") {
+                ActivityLog.record("turn_ignored", ["why": "unclear"])
             }
             if line.contains("audio upload stalled") {
                 Task { @MainActor [weak self] in self?.onUploadStalled?() }
@@ -1073,9 +1096,12 @@ class SpeechmaticsEngine {
         }
         // kill(pid, 0) == 0 → process still alive; non-zero (ESRCH) → it died, restart it.
         if enginePid <= 0 || kill(enginePid, 0) != 0 {
-            // Assume sys audio crashed (e.g. Screen Recording permission denied) and fall
-            // back to mic-only — prevents a permission-dialog loop every 3 seconds.
-            sysAudioCrashed = true
+            // Backing off after quick exits: the monitor (every 3 s) and the exit watcher both land here.
+            guard Date() >= restartNotBefore else { return }
+            // The engine died: restart it WITH the computer's sound. This used to latch sysAudioCrashed on any exit, so an
+            // engine that exited once (AirPods connecting mid-interview, the new microphone not open yet) came back in mic
+            // mode for the rest of the session: the interviewer was never heard, or heard as the candidate and ignored
+            // (review 2026-12-02). A tap that really cannot start latches it where it fails (launch).
             let key = UserSession.shared.speechmaticsKey
             guard !key.isEmpty else {
                 statusText = "NO MIC"
@@ -1116,6 +1142,7 @@ class SpeechmaticsEngine {
         engineCancelled = true
         stoppedByUser = true      // deliberate stop — retry loops must not resurrect it
         isReady = false
+        quickExits = 0; restartNotBefore = .distantPast   // a new session does not inherit the last one's backoff
         sysAudioCrashed = false   // reset for next session — will try sys audio again
         if #available(macOS 14.2, *) { SystemAudioTapper.shared.stop() }   // stop the in-app tap
         monitorTimer?.invalidate(); monitorTimer = nil

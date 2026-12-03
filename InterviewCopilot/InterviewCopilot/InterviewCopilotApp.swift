@@ -62,6 +62,13 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         // below crashes on a user's Mac, the report still gets captured. No-op in debug.
         CrashReporter.start()
 
+        // STEALTH BEFORE ANY WINDOW. The guard that hides every window as it is ordered in used to be installed
+        // from the main view's onAppear, which runs after the main window is already on screen: measured, the
+        // window was shown capturable and hidden 36 ms later, and the alert that asks to move the app to
+        // Applications (shown before the main window exists) was never hidden at all. The saved setting is
+        // already loaded (the view model reads it in init).
+        StealthWindows.setEnabled(vm.stealthModeEnabled)
+
         // SINGLE-INSTANCE GUARD: if another copy of this app is already running, activate
         // that one and quit THIS launch immediately — before creating a window, spawning
         // the engine, or touching hotkeys/permissions. Without this, a user double-clicking
@@ -314,6 +321,8 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         } else {
             panel.makeKeyAndOrderFront(nil)
         }
+        // The guard below already hid it as it was ordered in; this only says so in the log if it ever did not.
+        StealthWindows.apply(to: panel, via: "launch")
 
 
         // Measure again AFTER SwiftUI has attached and laid out. The line above records the
@@ -343,6 +352,9 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         NSApp.activate(ignoringOtherApps: true)
+        // Through the view model, so a window hidden for phone only is marked shown again and the right window (compact bar
+        // or main) comes back (review 2026-12-02).
+        MainActor.assumeIsolated { vm.bringToFront() }
         panel?.makeKeyAndOrderFront(nil)
         return false
     }
@@ -394,6 +406,8 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         dlog("Terminating now", tag: "LIFECYCLE")
+        // First: a slow quit (the last batches, the engine's goodbye) is never taken for a freeze (Windows round 55).
+        FreezeWatchdog.shared.stop()
         MainActor.assumeIsolated {
             // The sitting ends here, so the banked listening remainder is billed here —
             // this is the only place it ever is. Blocking, because a Task started during

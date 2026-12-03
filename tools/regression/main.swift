@@ -85,8 +85,8 @@ check(PromptBuilder.stripMarkdownPreservingCode(code) == code, "code multiplicat
 check(PromptBuilder.stripMarkdownPreservingCode("**Summary**") == "Summary", "prose emphasis cleaned")
 for i in 0..<85 { builder.addToHistory(question: "Question \(i)", answer: "Answer \(i)") }
 check(builder.history.count == 80, "history memory bounded")
-let messages = builder.buildMessages(resumeFacts: "Synthetic candidate. Five years of Swift.", currentQuestion: "What is an actor?", jobContext: "Mobile engineer")
-check(messages.count == 26, "only twelve prior turns sent to model")
+let messages = builder.buildMessages(resumeFacts: "Synthetic candidate. Five years of Swift.", currentQuestion: "What is an actor?")
+check(messages.count == 2 + 2 * PromptBuilder.promptHistoryTurns, "only four prior turns sent to model, as Windows")
 check(messages.last?["content"]?.contains("QUESTION: What is an actor?") == true, "latest question reaches prompt")
 check(messages.first?["content"]?.contains("Synthetic candidate") == true, "resume reaches prompt")
 builder.clearHistory()
@@ -464,6 +464,11 @@ do {   // waking with an expired key and no Wi-Fi yet (owner's Mac, 2026-10-21 0
     check(RecoveryPolicy.wakeNeedsFreshKey(key: "k", expiry: now.addingTimeInterval(-60), now: now), "after a wake, an expired key is renewed")
     check(RecoveryPolicy.wakeNeedsFreshKey(key: "k", expiry: now.addingTimeInterval(90), now: now), "after a wake, a key with 90 s left is renewed")
     check(!RecoveryPolicy.wakeNeedsFreshKey(key: "k", expiry: now.addingTimeInterval(1800), now: now), "after a wake, a key with half an hour left is kept")
+    // Security audit 2026-12-01: a sign-in refresh or a speech key that comes back after a sign-out or another sign-in is dropped.
+    check(RecoveryPolicy.answerStillApplies(askedAs: "rt-1", now: "rt-1"), "sign-in: a refresh answer for the same sign-in is taken in")
+    check(!RecoveryPolicy.answerStillApplies(askedAs: "rt-1", now: ""), "sign-in: a refresh answer after a sign-out is dropped (never written back to the Keychain)")
+    check(!RecoveryPolicy.answerStillApplies(askedAs: "rt-1", now: "rt-2"), "sign-in: a refresh answer after another person signed in is dropped")
+    check(!RecoveryPolicy.answerStillApplies(askedAs: "", now: ""), "sign-in: nothing asked by nobody is ever taken in")
 }
 do {   // problem reports: stealth first, engine technical lines only, the signed-in email (Windows 2026-10-21/22)
     let p = ClientErrorReporter.payload(kind: "x", message: "m", version: "1", os: "o", stealth: "STEALTH: on",
@@ -585,6 +590,7 @@ check(AccountScope.isPersonal("resume.txt") && AccountScope.isPersonal("job.json
       && AccountScope.isPersonal("resumes") && AccountScope.isPersonal("hints.txt") && AccountScope.isPersonal("vocab.txt"), "resume, job details, hints, vocabulary and interviews are personal")
 check(!AccountScope.isPersonal("settings.json") && !AccountScope.isPersonal("onboarding_seen") && !AccountScope.isPersonal("pause.flag")
       && !AccountScope.isPersonal("sysaudio.pcm") && !AccountScope.isPersonal("account.id"), "settings and engine files belong to the machine")
+check(AccountScope.isPersonal("latest.txt"), "the engine's last transcript is the previous person's words and is cleared when another person signs in")
 // ── Past Sessions: what an interview's transcript says about it ──
 let transcriptSample = """
 SESSION 7 | ai | 2026-10-01 03:31 | RESUME: Candidate
@@ -854,6 +860,26 @@ do {
     // Windows of another app behind a dialog never become its parent.
     let foreign = CaptureTarget.choose(windows: [win(5, 200, 300, 200, 500, 250, title: ""), win(1, 999, 0, 0, 1200, 800)], ownPID: us)
     check(foreign == nil || foreign?.window.id != 1, "capture: a dialog's parent is a window of the same app")
+}
+
+do {
+    // A screen read with nothing sent ahead reads its words from the capture scaled to the upload size, with no
+    // picture encoded first (the encode and two PNG decodes were most of the wait before the request).
+    let retina = ScreenOcr.uploadSize(width: 2880, height: 1800, wholeScreen: true)
+    check(retina?.width == 1760 && retina?.height == 1100, "screen size: a Retina screen is read and sent at a 1100 short edge")
+    let wide = ScreenOcr.uploadSize(width: 5120, height: 1440, wholeScreen: true)
+    check(wide?.width == 2560 && wide?.height == 720, "screen size: a very wide screen is capped at a 2560 long edge")
+    let win = ScreenOcr.uploadSize(width: 1800, height: 850, wholeScreen: false)
+    check(win?.width == 1536 && win?.height == 725, "screen size: a window smaller than a screen is capped at a 1536 long edge")
+    let huge = ScreenOcr.uploadSize(width: 3000, height: 2000, wholeScreen: false)
+    check(huge?.width == 1650 && huge?.height == 1100, "screen size: a window as big as a screen gets the whole-screen caps (from its size, Windows fix 7)")
+    let small = ScreenOcr.uploadSize(width: 900, height: 600, wholeScreen: false)
+    check(small?.width == 900 && small?.height == 600, "screen size: a small window is never made larger")
+    check(ScreenOcr.uploadSize(width: 0, height: 600, wholeScreen: true) == nil, "screen size: an empty capture has no size")
+    // The text reader is loaded once when the interview starts, so the first read does not pay for it.
+    check(ScreenOcr.warmUpImage().map { $0.width == 320 && $0.height == 48 } == true, "text reader warm up: has a picture to read")
+    let once = OnceFlag()
+    check(once.swap(true) == false && once.swap(true) == true, "text reader warm up: runs once per launch")
 }
 
 do {
@@ -1401,8 +1427,351 @@ do {
     let changes = ActivityLog.changedSettings(old: ["language": "en", "stealth": "true"], new: ["language": "es", "stealth": "true", "answer_length": "short"])
     check(changes.map { "\($0.name)=\($0.value)" } == ["answer_length=short", "language=es"], "diary: only the settings that changed are recorded")
     check(ActivityLog.changedSettings(old: [:], new: ["language": "a key with spaces"]).isEmpty, "diary: a free text setting value is never recorded")
+    // 2026-12-02: a test run never touches the person's real data folder.
+    check(DeveloperOverrides.testDataFolder(environment: [:]) == nil && DeveloperOverrides.testDataFolder(environment: ["HOME": "/Users/x"]) == nil,
+          "data folder: a normal launch uses the real folder")
+    check(DeveloperOverrides.testDataFolder(environment: ["REPLYSIS_FLOW_SCRIPT": "watch"]) == "/tmp/glass/lab/data-unnamed-test",
+          "data folder: a test run that names no folder gets a throwaway one, never the real one")
+    check(DeveloperOverrides.testDataFolder(environment: ["REPLYSIS_BACKEND_URL": "http://127.0.0.1:1", "REPLYSIS_DATA_DIR": "/tmp/glass/x"]) == "/tmp/glass/x",
+          "data folder: a test's own folder is used")
+    check(DeveloperOverrides.testDataFolder(environment: ["REPLYSIS_DATA_DIR": "/Users/pk/Library/Application Support/InterviewCopilot"]) == "/tmp/glass/lab/data-unnamed-test",
+          "data folder: a test can never point at the real folder")
+    // Windows MAC_CATCHUP 2026-11-07 rounds 40, 41 and 55: the freeze watchdog.
+    check(FreezeRules.reportKind(frozenFor: 9.9) == nil && FreezeRules.reportKind(frozenFor: 12) == "ui-freeze-10s-minor"
+          && FreezeRules.reportKind(frozenFor: 45) == "ui-freeze-30s" && FreezeRules.reportKind(frozenFor: 61) == "ui-freeze-60s",
+          "freeze: 10 s is minor, 30 s and 60 s are real")
+    let tick0 = Date(timeIntervalSince1970: 0)
+    check(!FreezeRules.sleptBetweenTicks(previous: tick0, now: tick0.addingTimeInterval(2.5)) && FreezeRules.sleptBetweenTicks(previous: tick0, now: tick0.addingTimeInterval(600)),
+          "freeze: a long gap between the watchdog's own ticks is sleep, not a freeze")
+    check(FreezeRules.pingEvery == 2 && FreezeRules.frozenAfter == 10 && FreezeRules.flagName == "freeze.flag", "freeze: pinged every 2 s, frozen after 10 s, freeze.flag")
+    // Windows MAC_CATCHUP 2026-11-16: the no microphone report lists the inputs and why each was skipped.
+    check(MicChoice.inputListLine([]) == ">>> INPUT device list: none", "no mic report: a Mac with no input says none")
+    check(MicChoice.inputListLine(["BlackHole 2ch", "USB Mic"]) == ">>> INPUT device list: BlackHole 2ch (not a mic); USB Mic (mic)", "no mic report: each input with why")
+    check(MicChoice.inputListLine(Array(repeating: "Some Very Long Interface Name", count: 20)).count <= 23 + 175, "no mic report: the list is cut to 175 characters")
+    // Windows MAC_CATCHUP 2026-11-16: diary sending fixes from the review.
+    let mixed: [[String: Any]] = [["uid": "a", "_n": 1], ["uid": "", "_n": 2], ["uid": "b", "_n": 3], ["uid": "a", "_n": 4]]
+    check(ActivityLog.keepingOnly(mixed, uid: "b").map { $0["_n"] as! Int } == [2, 3], "diary: another account's leftovers are never sent under this sign in")
+    check(ActivityLog.ofAccount(mixed, uid: "a").map { $0["_n"] as! Int } == [1, 4] && ActivityLog.ofAccount(mixed, uid: "").isEmpty, "diary: sign out sends only that account's events")
+    check(ActivityLog.refusedPauseSeconds == 600 && ActivityLog.signOutWaitSeconds == 5, "diary: a refused sign in pauses 10 minutes; sign out waits 5 s at most")
+    check(!ActivityLog.mayRecord("speech_dropped", at: 30_000, last: ["speech_dropped": 0]) && ActivityLog.mayRecord("speech_dropped", at: 60_000, last: ["speech_dropped": 0]),
+          "diary: speech_dropped at most once a minute")
+    check(!ActivityLog.mayRecord("speech_reconnected", at: 1, last: ["speech_reconnected": 0]) && ActivityLog.mayRecord("speech_reconnected", at: 1, last: ["speech_dropped": 0]),
+          "diary: speech_reconnected has its own minute")
+    check(ActivityLog.mayRecord("answer_shown", at: 1, last: ["answer_shown": 0]), "diary: other events are never limited")
     check(ActivityLog.wordCount("I would use a hash map.\nThat is linear.") == 9, "diary: words are counted, only the number is kept")
 }
 
+
+// ── Windows MAC_CATCHUP 2026-11-29 to 2026-12-01 (UI, turns and reports) ─────────────────────────────────────────────
+// Owner decisions 2026-12-01: the badge rounds down; no answer count for paid plans; labels in normal case.
+check(PlanFacts.answersShort(1_950 * 5) == "1.9k" && PlanFacts.answersShort(1_999 * 5) == "1.9k" && PlanFacts.answersShort(1_000 * 5) == "1.0k",
+      "badge: thousands round down to a tenth, never past the real balance")
+check(PlanFacts.answersShort(999 * 5) == "999" && PlanFacts.answersShort(2_000 * 5) == "2.0k", "badge: under a thousand is the number; 2,000 is 2.0k")
+for plan in ["pro", "max", "lifetime", "practice", "team"] {
+    check(PlanFacts.allowanceText(plan: plan, signedIn: true).rangeOfCharacter(from: .decimalDigits) == nil, "credits window: no answer count for paid plan \(plan)")
+}
+check(QuestionKind.allCases.map(\.rawValue) == ["From screen", "Behavioural", "System design", "Coding", "General"], "Sessions tags in normal case")
+check(AnswerLayout.sentenceCase("TIME COMPLEXITY") == "Time complexity" && AnswerLayout.sentenceCase("SOLUTION") == "Solution"
+      && AnswerLayout.sentenceCase("SQL QUERY") == "SQL query", "answer headings in normal case, SQL kept")
+check(AnswerLayout.languageLabel("python") == "Python" && AnswerLayout.languageLabel("cpp") == "C++" && AnswerLayout.languageLabel("") == "Code"
+      && AnswerLayout.languageLabel("elixir") == "Elixir", "code panel language as a name, never capitals")
+// Round 34: a free account at its limit is told the trial is over; a paid plan keeps the monthly wording.
+check(PlanFacts.tooltip(credits: 0, freeTrial: true, listeningLimitReached: true).hasSuffix("Your free trial is over, so nothing more can be heard. Click for plans.")
+      && !PlanFacts.tooltip(credits: 0, freeTrial: true, listeningLimitReached: true).contains("this month"), "tooltip: free account at its limit, trial is over")
+check(PlanFacts.tooltip(credits: 40, freeTrial: false, listeningLimitReached: true).contains("until it renews"), "tooltip: paid plan at its limit keeps the monthly wording")
+// Round 14: MORE TO SAY and other list lines show bullets, never dashes; code and in-sentence hyphens untouched.
+check(AnswerLayout.listBullets("- one\n* two\n+ three\n  - nested") == "\u{2022} one\n\u{2022} two\n\u{2022} three\n  \u{2022} nested", "list lines: -, * and + become bullets")
+check(AnswerLayout.listBullets("A well-known fix, 5 - 3 is 2.") == "A well-known fix, 5 - 3 is 2.", "list lines: a hyphen or minus inside a sentence is untouched")
+check(AnswerLayout.transformProseOnly("- point\n```python\n- x\n```", AnswerLayout.listBullets) == "\u{2022} point\n```python\n- x\n```", "list lines: code keeps its dashes")
+check(AnswerLayout.depthBullets("+ extra point") == "\u{2022} extra point", "MORE TO SAY: a + line is a bullet too")
+// Round 15: the compact view keeps the gap between spoken paragraphs when the answer has bullets.
+check(AnswerLayout.split("First paragraph.\n\nSecond paragraph.\n\u{2022} a\n\u{2022} b").prose == "First paragraph.\n\nSecond paragraph.\n\u{2022} a\n\u{2022} b",
+      "compact: paragraphs keep their blank line, bullets sit together")
+// Round 35: past sessions keep code answers as they were written.
+let codeSession = "Q: Write a function\nA: Here it is.\n```python\ndef f(x):\n    if x:\n\n        return 1\n```\n\nQ: Next?\nA: Yes.\n"
+let codePairs = SessionInsights.pairs(in: codeSession)
+check(codePairs.count == 2 && codePairs[0].answer.contains("def f(x):\n    if x:\n\n        return 1"), "past sessions: code keeps its indentation and blank lines")
+// 2026-11-29: call checks are never answered, whoever says them; a question after one still is.
+for callCheck in ["Can you hear me?", "Hello, can you hear me now?", "Am I audible?", "Can you see my screen?", "Is my audio okay?", "You're on mute.",
+                  "Can everyone hear me?", "Hi, am I clear?", "Are you able to hear me?", "Could you hear me okay?", "Is my voice clear sir?",
+                  "Can you hear me? Great."] {
+    check(InstantReplies.isWholeCallCheck(AutoTurnDetector.stripLeadingPleasantries(callCheck)), "call check is not answered: \(callCheck)")
+}
+check(AutoTurnDetector.stripLeadingPleasantries("Can you hear me? Great. Tell me about yourself.") == "Tell me about yourself.", "a question after a call check is still answered")
+check(!InstantReplies.isWholeCallCheck("Can you hear me? Great. Tell me about yourself."), "a call check in front of a question does not stop it")
+for real in ["Can you see yourself in this role?", "Can you hear the difference between latency and throughput?", "Do you see any risk in that design?",
+             "Is my understanding of your resume correct?"] {
+    check(!InstantReplies.isWholeCallCheck(real) && AutoTurnDetector.isLikelyCompleteQuestion(real), "a real question that sounds similar is answered: \(real)")
+}
+// Round 24: holds, acknowledgements and call checks get an instant reply, no request and no charge.
+for hold in ["Give me a moment.", "Hold on a second.", "Let me check something.", "I'm just taking notes.", "Let me share my screen.", "Okay, bear with me.", "Just a second."] {
+    check(InstantReplies.holdResponse(hold) == "Sure, take your time.", "'\(hold)' gets a short reply at once")
+}
+for ack in ["Got it.", "Okay, interesting.", "Right, makes sense."] {
+    check((InstantReplies.holdResponse(ack) ?? "x".padding(toLength: 30, withPad: "x", startingAt: 0)).count < 20, "'\(ack)' gets a short reply at once")
+}
+check(InstantReplies.holdResponse("Can you see my screen now?") == "Yes, I can see your screen.", "'Can you see my screen now?' is never answered no")
+check(InstantReplies.holdResponse("Can you hear me?") == "Yes, I can hear you clearly.", "'Can you hear me?' gets yes")
+check(InstantReplies.holdResponse("Thank you.") == "Thank you.", "a plain thank-you is thanked back")
+for real in ["Give me a moment. How does Kafka guarantee ordering?", "Got it. Tell me about your last project.", "Let me check, what is your notice period?",
+             "Can you see the bug in this code?", "Let me share my screen, then walk me through this function.", "What is Kafka?"] {
+    check(InstantReplies.holdResponse(real) == nil, "'\(real)' still goes to the model")
+}
+// Round 25: the built-in greeting and small talk replies fit what was said, calmly.
+let pleasantries: [(String, String)] = [
+    ("Hi, how are you?", "I'm doing well, thank you. How are you?"), ("How's it going?", "I'm doing well, thank you. How are you?"),
+    ("Nice to meet you.", "Nice to meet you too."), ("Pleasure to meet you.", "Nice to meet you too."), ("Thanks for coming.", "Thank you for having me."),
+    ("Good to see you.", "Good to see you too."), ("How was your day?", "It's been good, thank you. How about yours?"),
+    ("Hope you're doing well.", "I am, thank you. I hope you are too."), ("Good morning.", "Good morning, thank you for having me."),
+    ("Good evening!", "Good evening, thank you for having me."), ("Hello.", "Hi, thank you for having me."),
+]
+for (said, expect) in pleasantries {
+    let got = builder.isGreeting(said) ? InstantReplies.greetingResponse(said: said)
+        : builder.isSmallTalk(said) ? InstantReplies.smallTalkResponse(said: said) : "(not a pleasantry)"
+    check(got == expect && !got.contains("!") && !got.lowercased().contains("excited") && !got.hasPrefix("Hey"), "'\(said)' gets '\(expect)' (got '\(got)')")
+}
+// Round 23: "That's all from my side" ends the interview with the thank-you, unless something follows.
+for done in ["That's all from my side.", "That's it from my end.", "Nothing more from my side.", "Those were all my questions.", "That's all I had.",
+             "We are done for today.", "Thank you, that's all.", "Okay, that's it from my side, thank you."] {
+    check(PromptBuilder.isInterviewEndStatement(done) && builder.closingResponse(to: done) != nil, "'\(done)' ends the interview and gets the thank-you at once")
+}
+for more in ["That's all from my side. Do you have any questions for me?", "That's all from my side on Kafka. Now tell me about your project.",
+             "That's all I had on design, so let's move on to coding.", "Is that all you know about Docker?", "Yes, that's it, exactly."] {
+    check(!PromptBuilder.isInterviewEndStatement(more), "'\(more)' carries on")
+}
+// Diary: turn_ignored why=unclear at most once a minute, keyed by its why so why=callcheck is never held back.
+check(ActivityLog.throttleKey("turn_ignored", ["why": "unclear"]) == "turn_ignored:unclear" && ActivityLog.throttleKey("turn_ignored", ["why": "callcheck"]) == nil
+      && ActivityLog.throttleKey("speech_dropped", ["why": "offline"]) == "speech_dropped", "diary: turn_ignored unclear has its own minute, callcheck none")
+check(!ActivityLog.mayRecord("turn_ignored:unclear", at: 30_000, last: ["turn_ignored:unclear": 0]) && ActivityLog.mayRecord("turn_ignored:unclear", at: 61_000, last: ["turn_ignored:unclear": 0]),
+      "diary: turn_ignored unclear at most once a minute")
+check(ActivityLog.cleanProps(["why": "callcheck"]).count == 1 && ActivityLog.cleanProps(["why": "unclear"]).count == 1, "diary: the why values are fixed labels")
+// Overnight round 8: problem reports say whether speech recognition was working.
+var heard = ClientErrorReporter.HeardCounts()
+let heardLines = [">>> MIC SIGNAL DETECTED: amp=900", ">>> mic ambient amp=120 (below 400 threshold)", ">>> MIC SIGNAL DETECTED: amp=1500",
+                  ">>> PARTIAL received (12 chars)", ">>> FINAL received (30 chars)", ">>> TURN CONF 0.91 words=6 src=interviewer"]
+check(heardLines.allSatisfy { heard.note($0) }, "reports: mic levels, recognised pieces and turns are counted, not kept")
+check(heard.summary == ">>> HEARD SO FAR: mic loud 2 times, quiet 1, loudest 1500, last 1500; 1 partial and 1 final transcripts, 1 turns", "reports: the heard so far line (\(heard.summary))")
+check(!heard.note(">>> STATUS: ONLINE") && ClientErrorReporter.technicalLine(">>> STATUS: ONLINE") != nil, "reports: STATUS lines are kept")
+check(!heard.note(">>> ENGINE BUILD: abc") && heard == ClientErrorReporter.HeardCounts(), "reports: a new engine starts the counts again")
+check(ClientErrorReporter.detailTail([">>> STATUS: ONLINE"], heard).last?.hasPrefix(">>> HEARD SO FAR") == true, "reports: every report ends on the heard so far line")
+// Windows MAC_CATCHUP 2026-11-29: Auto asks early, held by the server until go (hold-and-go), with the review's limits.
+do {
+    let t0 = Date()
+    check(AutoTurnDetector.canAskEarly(unlimited: false, answersLeft: 3, recentAsks: [], now: t0), "early ask: made with 3 answers left")
+    check(!AutoTurnDetector.canAskEarly(unlimited: false, answersLeft: 2, recentAsks: [], now: t0), "early ask: not made with fewer than 3 answers left")
+    check(AutoTurnDetector.canAskEarly(unlimited: true, answersLeft: 0, recentAsks: [], now: t0), "early ask: an unlimited plan is not held back by the count")
+    let five = (1...5).map { t0.addingTimeInterval(-Double($0) * 5) }
+    let six = (1...6).map { t0.addingTimeInterval(-Double($0) * 5) }
+    check(AutoTurnDetector.canAskEarly(unlimited: false, answersLeft: 50, recentAsks: five, now: t0), "early ask: a sixth in a minute is allowed")
+    check(!AutoTurnDetector.canAskEarly(unlimited: true, answersLeft: 50, recentAsks: six, now: t0), "early ask: at most 6 a minute")
+    check(AutoTurnDetector.canAskEarly(unlimited: false, answersLeft: 50, recentAsks: six.map { $0.addingTimeInterval(-60) }, now: t0), "early ask: older than a minute does not count")
+    check(AutoTurnDetector.canAskEarly(unlimited: false, answersLeft: 50, recentAsks: [t0.addingTimeInterval(-0.04)], now: t0), "early ask: no one a second rule (a second try 40 ms later is allowed)")
+    check(AutoTurnDetector.shouldAskBeforeSignal(finished: true, isContinuation: false, question: "What is a deadlock?", unchangedFor: 0.15), "ask before signal: a finished question unchanged for 150 ms")
+    check(!AutoTurnDetector.shouldAskBeforeSignal(finished: true, isContinuation: false, question: "What is a deadlock?", unchangedFor: 0.14), "ask before signal: not before 150 ms unchanged")
+    check(!AutoTurnDetector.shouldAskBeforeSignal(finished: true, isContinuation: false, question: "Tell me about yourself.", unchangedFor: 0.5), "ask before signal: only a question mark")
+    check(!AutoTurnDetector.shouldAskBeforeSignal(finished: true, isContinuation: true, question: "And why?", unchangedFor: 0.5), "ask before signal: never a continuation")
+    check(!AutoTurnDetector.shouldAskBeforeSignal(finished: false, isContinuation: false, question: "What are you looking for?", unchangedFor: 0.5), "ask before signal: only a finished question")
+    check(!AutoTurnDetector.shouldAskBeforeSignal(finished: true, isContinuation: false, question: "What is a deadlock?", unchangedFor: 2.0), "ask before signal: not once older than an early request may be (2 s)")
+    check(AutoTurnDetector.shouldAskEarly(quickPath: true, isContinuation: false, confirmMs: 250), "early ask at the end signal: the 250 ms confirmation")
+    check(!AutoTurnDetector.shouldAskEarly(quickPath: true, isContinuation: false, confirmMs: 650), "early ask at the end signal: not the 650 ms wait after a tail")
+    check(!AutoTurnDetector.shouldAskEarly(quickPath: true, isContinuation: true, confirmMs: 250), "early ask at the end signal: never a continuation")
+    check(AutoTurnDetector.shouldAskEarly(quickPath: true, isContinuation: false,
+                                          confirmMs: Int(AutoTurnDetector.speechFinalWaitNanos(tailMergesThisInterview: 0) / 1_000_000))
+          && !AutoTurnDetector.shouldAskEarly(quickPath: true, isContinuation: false,
+                                              confirmMs: Int(AutoTurnDetector.speechFinalWaitNanos(tailMergesThisInterview: 1) / 1_000_000)),
+          "early ask: the Mac's own confirmation waits ask early before a tail, not after")
+    check(AutoTurnDetector.retriesGo(status: 404, retriesDone: 0, earlyStillOut: true) && AutoTurnDetector.retriesGo(status: 404, retriesDone: 1, earlyStillOut: true)
+          && !AutoTurnDetector.retriesGo(status: 404, retriesDone: 2, earlyStillOut: true), "go: a 404 is retried twice")
+    check(!AutoTurnDetector.retriesGo(status: 404, retriesDone: 0, earlyStillOut: false), "go: not retried once the early request has landed (404 then means gone)")
+    check(!AutoTurnDetector.retriesGo(status: 200, retriesDone: 0, earlyStillOut: true) && !AutoTurnDetector.retriesGo(status: 0, retriesDone: 0, earlyStillOut: true), "go: only a 404 is retried")
+    check(AutoTurnDetector.goRetryDelayMs == 150 && AutoTurnDetector.prefetchMaxAgeMs == 2_000 && AutoTurnDetector.prefetchMaxConfirmMs == 450
+          && AutoTurnDetector.askBeforeSignalStableMs == 150, "early ask: Windows' numbers (150 ms apart, 2 s old, 450 ms confirm, 150 ms settled)")
+}
+// ── Windows answer rules, 2026-11-29 to 12-01 (MAC_CATCHUP): the Windows test sentences, ported ──
+runWindowsInterviewTurnTests()
+runWindowsRoutingSweep()
+runWindowsAnswerExtras(sourceRoot: URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().path)
+
+// ── Review fixes 2026-12-02 ────────────────────────────────────────────────────────────────────────────────────────────
+for prompt in ["Let me get a sense of your background.", "Let me see you reverse a linked list.", "Let me see how you would design a cache."] {
+    check(InstantReplies.holdResponse(prompt) == nil, "a prompt to the candidate is not a hold: \(prompt)")
+}
+for hold in ["Let me check something.", "Let me share my screen.", "Let me pull up your resume.", "Let me see.", "Let me just note that down."] {
+    check(InstantReplies.holdResponse(hold) != nil, "a real hold still gets the instant reply: \(hold)")
+}
+check(!InstantReplies.isWholeCallCheck("And testing?") && !InstantReplies.isWholeCallCheck("Testing?"), "a bare testing is a question, not a call check")
+check(InstantReplies.isWholeCallCheck("Testing, testing.") && InstantReplies.isWholeCallCheck("Testing one two."), "testing testing is still a call check")
+check(!PromptBuilder.isInterviewEndStatement("That's all good. Give me an example of a conflict you handled."), "a bare that's all mid-turn is not the sign-off")
+check(!PromptBuilder.isInterviewEndStatement("That's all I know about Kafka, honestly."), "that's all followed by more talk is not the sign-off")
+check(PromptBuilder.isInterviewEndStatement("That's all, thank you.") && PromptBuilder.isInterviewEndStatement("That's all from my side, thanks so much."), "a real sign-off still ends it")
+check(PromptBuilder.promptHistoryTurns == 4, "four turns of history in the prompt, as Windows")
+
+// An engine that dies at start is not relaunched at once forever (review 2026-12-02).
+var quick = 0
+let waits = (0..<7).map { _ in EngineRestartPolicy.waitAfterExit(livedSeconds: 0.5, quickExits: &quick) }
+check(waits == [1, 2, 4, 8, 16, 30, 30], "engine restart: quick exits wait 1, 2, 4 ... 30 s (got \(waits))")
+check(EngineRestartPolicy.waitAfterExit(livedSeconds: 120, quickExits: &quick) == 0 && quick == 0, "engine restart: an engine that ran restarts at once and resets the wait")
+check(AccountScope.isPersonal("story-bank.json") && AccountScope.isPersonal("story-bank.unreadable-20261202-010101.json")
+      && !AccountScope.isPersonal("settings.json"), "account switch: the previous person's stories are cleared with their resume")
+// A Google sign-in wait can be cancelled: it held the whole sign-in page for 5 minutes after a closed tab (review 2026-12-02).
+if let bound = OAuthLoopback.bind() {
+    let t0 = Date()
+    let cb = OAuthLoopback.waitForCallback(serverFd: bound.fd, expectedState: "x", timeout: 300, successHTML: "", failHTML: "",
+                                           isCancelled: { Date().timeIntervalSince(t0) > 0.3 })
+    check(cb == nil && Date().timeIntervalSince(t0) < 1.5, "Google sign-in: Cancel ends the wait at once, not after 5 minutes")
+} else { check(false, "Google sign-in: could not open a loopback port for the cancel test") }
+// Review of tonight's fixes (2026-12-02): real sign-offs and holds still caught, prompts to the candidate still not.
+for done in ["That's all from our side.", "That's all for me, thank you.", "That's all I wanted to ask."] {
+    check(PromptBuilder.isInterviewEndStatement(done), "a real sign-off is still caught: \(done)")
+}
+for hold in ["Let me pull up the question.", "Let me share the link in chat.", "Let me open the editor."] {
+    check(InstantReplies.holdResponse(hold) != nil, "a real hold is still caught: \(hold)")
+}
+for prompt in ["Let me see how you would design a cache.", "Let me see you reverse a linked list.", "Let me get a sense of your background.",
+               "Let me look at your code and walk me through it."] {
+    check(InstantReplies.holdResponse(prompt) == nil, "a prompt to the candidate still goes to the model: \(prompt)")
+}
+
+/// The view model's source, given by run-regressions.sh (the view model is not in this build), for the checks that read it.
+let screenVmSource = (try? String(contentsOfFile: CommandLine.arguments.count > 1 ? CommandLine.arguments[1] : "", encoding: .utf8)) ?? ""
+
+// Screen read: the eight fixes Windows found on eleven interview screens (MAC_CATCHUP 2026-12-01), as they apply here.
+do {
+    // 2. The long dash rule: a closing curly quote is left alone, a long or short dash in prose becomes plain punctuation.
+    check(AnswerLayout.postProcess("The error says \u{201C}undefined\u{201D} here, so the list never arrived.").contains("\u{201C}undefined\u{201D} here"),
+          "screen read: a closing curly quote is left alone (never turned into a comma)")
+    check(AnswerLayout.postProcess("I would use a hash map \u{2014} it gives constant time lookups.") == "I would use a hash map, it gives constant time lookups.",
+          "screen read: a long dash in prose becomes plain punctuation")
+    check(!AnswerLayout.postProcess("Sort first \u{2013} then merge.").contains("\u{2013}"), "screen read: and so does a short dash used as one")
+    // 1. A fenced block under SOLUTION was put away twice and restored oldest first, so the code came back as a placeholder.
+    let solved = AnswerLayout.postProcess("APPROACH\nTwo pointers.\nSOLUTION\n```python\nx = 1\n```\nCOMPLEXITY\nTime O(1)")
+    check(solved.contains("```python\nx = 1\n```") && !solved.contains("\u{E000}"), "screen read: a fenced block under SOLUTION comes back whole")
+    check(AnswerLayout.split(solved).code == "x = 1", "screen read: and reaches the code panel")
+    // 3. TRADE-OFF is a title (the hyphen).
+    let design = AnswerLayout.postProcess("DESIGN\nA cache in front of the database.\nTRADE-OFF\nConsistency against speed.")
+    check(design.contains("database.\n\nTRADE-OFF\nConsistency"), "screen read: TRADE-OFF gets the same gap above it as every other title")
+    // 5. What a follow-up is given keeps code exactly, and now keeps the SCREEN NOTES the shown answer leaves out.
+    let rawCode = "APPROACH\n**Two pointers.**\nSOLUTION\n```cpp\nListNode* reverse(ListNode* head) {\n    return head;\n}\n```\n```python\ndef f(*args, **kwargs):\n    return my_var_name\n```\nSCREEN NOTES\nTop bar: Problems, Contest, Discuss. Language picker set to Python3."
+    let shown = AnswerLayout.composeScreenAnswer(rawCode)
+    let kept = AnswerLayout.screenAnswerForHistory(shown: shown, raw: rawCode)
+    check(kept.contains("ListNode* reverse(ListNode* head)"), "screen read: code kept for follow-ups keeps its pointer stars")
+    check(kept.contains("def f(*args, **kwargs):") && kept.contains("my_var_name"), "screen read: and its keyword stars and underscores")
+    check(kept.contains("\nTwo pointers.\n") && !kept.contains("**Two"), "screen read: while bold markers in the prose are still removed")
+    check(!shown.contains("Top bar:") && kept.hasSuffix("SCREEN NOTES\nTop bar: Problems, Contest, Discuss. Language picker set to Python3."),
+          "screen read: the SCREEN NOTES are not shown but are kept whole for follow-ups")
+    check(AnswerLayout.screenAnswerForHistory(shown: "Answer only.", raw: "SAY THIS\nAnswer only.") == "Answer only.", "screen read: an answer with no notes is kept as shown")
+    check(AnswerLayout.screenNotes("```\nSCREEN NOTES = 1\n```\nSAY THIS\nHi") == "", "screen read: a line of code is never taken for the notes")
+    // 4. Titles left in the answer box read in normal case; code and sentences in capitals are untouched.
+    check(AnswerLayout.calmHeadings("ANSWER\nC. FETCH\n\nWHY\nFetch is a browser API.\n\nTRADE-OFF\nSpeed.\n\nWHAT THIS IS\nA form.\n\nDO THIS\nSubmit.")
+          == "Answer\nC. FETCH\n\nWhy\nFetch is a browser API.\n\nTrade-off\nSpeed.\n\nWhat this is\nA form.\n\nDo this\nSubmit.",
+          "screen read: the titles left on screen read in normal case")
+    check(AnswerLayout.calmHeadings("SELECT name FROM users\nWHERE id = 1") == "SELECT name FROM users\nWHERE id = 1", "screen read: a line of code in capitals is not a title")
+    check(AnswerLayout.calmHeadings("The answer is C. FETCH is not a method.") == "The answer is C. FETCH is not a method.", "screen read: capitals inside a sentence are left alone")
+    check(AnswerLayout.split("ANSWER\nB. 42\n\nWHY\nIt is the sum.").prose == "Answer\nB. 42\n\nWhy\nIt is the sum.", "screen read: the answer box shows them calm")
+    // 7. Size from the pixels: a maximised window on a 1080p display is sent at full size, like the whole screen.
+    let maxed = ScreenOcr.uploadSize(width: 1920, height: 1050, wholeScreen: false)
+    check(maxed?.width == 1920 && maxed?.height == 1050, "screen size: a maximised window on a 1080p display is not cut to 1536")
+    let big = ScreenOcr.uploadSize(width: 2560, height: 1400, wholeScreen: false)
+    check(big?.height == 1100, "screen size: a maximised window on a large display gets the whole-screen caps")
+    check(ScreenOcr.uploadSize(width: 1280, height: 800, wholeScreen: false)?.width == 1280, "screen size: a smaller window keeps the window cap")
+    // 8. An answer that stops part way keeps what arrived (checked in the view model's source).
+    if screenVmSource.isEmpty { print("skip  the view model source was not given; its screen checks are not run") }
+    else {
+        check(screenVmSource.contains("let partial = accumulated.isEmpty ? \"\" : AnswerLayout.composeScreenAnswer(accumulated)"),
+              "screen read: an answer that stops part way keeps what arrived")
+        check(screenVmSource.contains("answer: AnswerLayout.screenAnswerForHistory(shown: answer, raw: raw)"),
+              "screen read: a finished screen answer is kept for follow-ups with its notes")
+    }
+}
+
+// A whole-screen key read answers from the view sent ahead only while the screen still shows it (Windows bf17938, 2026-12-02).
+do {
+    let cells = ScreenPrint.columns * ScreenPrint.rows
+    let blank = [UInt8](repeating: 40, count: cells)
+    var caret = blank; caret[100] = 0
+    var caretAndClock = caret; caretAndClock[2000] = 5
+    var typedWord = caretAndClock; typedWord[700] = 4; typedWord[701] = 4
+    check(ScreenPrint.sameScreenClosely(blank, blank), "key read: the same screen reuses the view sent ahead")
+    check(ScreenPrint.sameScreenClosely(blank, caretAndClock), "key read: a blinking caret and a ticking clock still count as the same screen")
+    check(!ScreenPrint.sameScreenClosely(blank, typedWord), "key read: a typed word on top of that is a new screen, read fresh")
+    check(!ScreenPrint.sameScreenClosely(blank, []) && !ScreenPrint.sameScreenClosely([], []), "key read: no fingerprint never counts as the same screen")
+
+    // The same on pixels shaped like a real editor at 1080p: 14 px code, a 2 px caret, a timer top right.
+    func editor(caretOn: Bool, extraWord: String?, timerTick: Bool) -> CGImage? {
+        let w = 1920, h = 1080
+        guard let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+                                  bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return nil }
+        ctx.setFillColor(red: 1, green: 1, blue: 1, alpha: 1); ctx.fill(CGRect(x: 0, y: 0, width: w, height: h))
+        let font = CTFontCreateWithName("Menlo" as CFString, 14, nil)
+        func text(_ s: String, _ x: CGFloat, _ top: CGFloat) {
+            let attr = NSAttributedString(string: s, attributes: [.font: font, .foregroundColor: CGColor(gray: 0, alpha: 1)])
+            ctx.textPosition = CGPoint(x: x, y: CGFloat(h) - top - 14)
+            CTLineDraw(CTLineCreateWithAttributedString(attr), ctx)
+        }
+        for i in 0..<40 { text("    int value\(i) = compute(nums[\(i)]) + offset;", 60, CGFloat(40 + i * 20)) }
+        text(timerTick ? "18:39 left" : "18:40 left", 1780, 10)
+        let caretX = CGFloat(60 + 8 * (extraWord == nil ? 10 : 11 + extraWord!.count))
+        if let word = extraWord { text("    return " + word, 60, CGFloat(40 + 41 * 20)) }
+        if caretOn { ctx.setFillColor(red: 0, green: 0, blue: 0, alpha: 1); ctx.fill(CGRect(x: caretX, y: CGFloat(h - (40 + 41 * 20) - 16), width: 2, height: 16)) }
+        return ctx.makeImage()
+    }
+    if let sentImg = editor(caretOn: true, extraWord: nil, timerTick: false),
+       let blinkImg = editor(caretOn: false, extraWord: nil, timerTick: true),
+       let wordImg = editor(caretOn: true, extraWord: "best", timerTick: false),
+       let lineImg = editor(caretOn: false, extraWord: "x", timerTick: true) {
+        let sent = ScreenPrint.fine(sentImg)
+        check(sent.count == cells && sent.allSatisfy { $0 < 64 }, "key read: a capture gives a 64 by 36 fingerprint in 64 greys")
+        check(ScreenPrint.sameScreenClosely(sent, ScreenPrint.fine(blinkImg)), "key read on real pixels: the caret blinking off and the timer ticking still reuse the view")
+        check(!ScreenPrint.sameScreenClosely(sent, ScreenPrint.fine(wordImg)), "key read on real pixels: one short word typed is a new screen")
+        check(!ScreenPrint.sameScreenClosely(sent, ScreenPrint.fine(lineImg)), "key read on real pixels: a short new line, caret off and timer ticking, is a new screen")
+        check(MainViewModelStandIn.coarseMissesTypedWord(sentImg, wordImg), "key read on real pixels: the coarse signature alone would have reused the view (why the fine one exists)")
+    } else { check(false, "key read: could not draw the test editor") }
+
+    // Fresh: the id held is not used while the newest view of a changed screen is still going up (Windows fix 6).
+    check(!ScreenPrint.heldIdShowsNewestCapture(newestCapture: 7, newestUploaded: 6), "key read: while the newest view is still going up, the id held is not used")
+    check(ScreenPrint.heldIdShowsNewestCapture(newestCapture: 7, newestUploaded: 7), "key read: once it is up, it is")
+
+    // The key read asks the fine check before it hands out any id, and a changed screen never falls back to the ids held.
+    let vmSource = screenVmSource
+    if vmSource.isEmpty {
+        print("skip  the view model source was not given; the key read order check is not run")
+    } else {
+        let start = vmSource.range(of: "private func _doScreenCapture(")
+        let gate = vmSource.range(of: "ScreenPrint.sameScreenClosely(prints.1, preparedFine)")
+        let firstIds = vmSource.range(of: "imageIds = checked == nil ? usableImageIds(matching: signature) : nil")
+        check(start != nil && gate != nil && firstIds != nil && start!.lowerBound < gate!.lowerBound && gate!.lowerBound < firstIds!.lowerBound,
+              "key read: the fine check comes before any held id is handed out")
+        check(vmSource.components(separatedBy: "checked == nil ? usableImageIds(matching: signature) : nil").count == 3,
+              "key read: neither the words nor the picture path uses the ids held once the screen was found changed")
+        check(vmSource.contains("preparedFine = fine") && vmSource.contains("uploadedCaptureSerial = max(uploadedCaptureSerial, serial)"),
+              "key read: each upload keeps its fine fingerprint and capture number")
+    }
+}
+
+/// The coarse 16 by 16 signature, as MainViewModel.coarseSignature computes it (the view model is not in this build).
+enum MainViewModelStandIn {
+    static func coarse(_ src: CGImage) -> [UInt8] {
+        let n = 16
+        var pixels = [UInt8](repeating: 0, count: n * n)
+        let ok: Bool = pixels.withUnsafeMutableBytes { buf in
+            guard let ctx = CGContext(data: buf.baseAddress, width: n, height: n, bitsPerComponent: 8, bytesPerRow: n,
+                                      space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue) else { return false }
+            ctx.draw(src, in: CGRect(x: 0, y: 0, width: n, height: n)); return true
+        }
+        return ok ? pixels.map { $0 >> 4 } : []
+    }
+    static func coarseMissesTypedWord(_ a: CGImage, _ b: CGImage) -> Bool {
+        let x = coarse(a), y = coarse(b)
+        guard !x.isEmpty, x.count == y.count else { return false }
+        return zip(x, y).filter { abs(Int($0) - Int($1)) > 1 }.count <= 6
+    }
+}
+for prompt in ["Let me see an example of polymorphism.", "Let me see your approach to this.", "Let me check your knowledge of SQL."] {
+    check(InstantReplies.holdResponse(prompt) == nil, "a prompt to the candidate is never a hold: \(prompt)")
+}
+for hold in ["Let me pull up your resume.", "Let me share my screen.", "Let me bring up the problem.", "Let me check my notes real quick."] {
+    check(InstantReplies.holdResponse(hold) != nil, "a hold with a look-up object: \(hold)")
+}
 print("RESULT: \(passed) passed, \(failed) failed")
 exit(failed == 0 ? 0 : 1)
+

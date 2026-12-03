@@ -9,6 +9,7 @@ struct LoginView: View {
     @State private var fullName    = ""
     @State private var isCreatingAccount = false   // false = Sign In form, true = Create Account form
     @State private var isLoading   = false
+    @State private var googlePending = false
     @State private var errorMsg    = ""
     @State private var successMsg  = ""
     /// Whether the sign-in window has gone. A reference, so a sign-in still running when the window closes can read it.
@@ -75,8 +76,8 @@ struct LoginView: View {
                     .overlay(RoundedRectangle(cornerRadius: 11).stroke(Color(hex: "#D8E3D6"), lineWidth: 1))
                     .accessibilityLabel("Replysis")
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("REPLYSIS").font(.system(size: 15, weight: .bold)).foregroundColor(Palette.ink)
-                    Text("AI INTERVIEW COPILOT").font(.system(size: 8.5, weight: .semibold)).foregroundColor(Palette.muted)
+                    Text("Replysis").font(.system(size: 15, weight: .bold)).foregroundColor(Palette.ink)
+                    Text("AI interview copilot").font(.system(size: 8.5, weight: .semibold)).foregroundColor(Palette.muted)
                 }
             }
 
@@ -108,7 +109,7 @@ struct LoginView: View {
                         Text("IN").font(.system(size: 8, weight: .bold)).foregroundColor(Palette.body)
                             .frame(width: 24, height: 24).background(Circle().fill(Palette.chip))
                         VStack(alignment: .leading, spacing: 3) {
-                            Text("INTERVIEWER").font(.system(size: 8, weight: .bold)).foregroundColor(Palette.faint)
+                            Text("Interviewer").font(.system(size: 8, weight: .bold)).foregroundColor(Palette.faint)
                             Text("Tell me about a project you led.").font(.system(size: 11.5)).foregroundColor(Palette.ink)
                         }
                     }
@@ -125,12 +126,12 @@ struct LoginView: View {
                         HStack(spacing: 7) {
                             Image(systemName: "bolt.fill").font(.system(size: 8, weight: .bold)).foregroundColor(Palette.green)
                                 .frame(width: 18, height: 18).background(RoundedRectangle(cornerRadius: 5).fill(Palette.greenLit.opacity(0.13)))
-                            Text("REPLYSIS ANSWER").font(.system(size: 8.5, weight: .bold)).foregroundColor(Palette.green)
+                            Text("Replysis answer").font(.system(size: 8.5, weight: .bold)).foregroundColor(Palette.green)
                         }
                         Spacer(minLength: 4)
                         HStack(spacing: 5) {
                             Circle().fill(Palette.greenLit).frame(width: 5, height: 5)
-                            Text("RESUME GROUNDED").font(.system(size: 7.5, weight: .bold)).foregroundColor(Color(hex: "#4F8A62"))
+                            Text("Resume grounded").font(.system(size: 7.5, weight: .bold)).foregroundColor(Color(hex: "#4F8A62"))
                         }
                     }
                     Text("I led the migration by splitting delivery into safe phases, reducing deployment risk while keeping the service available.")
@@ -154,12 +155,12 @@ struct LoginView: View {
                 Text("\(PlanFacts.answers(PlanFacts.freeCredits))")
                     .font(.system(size: 22, weight: .semibold)).foregroundColor(Palette.green)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("FREE ANSWERS TO TRY IT").font(.system(size: 9, weight: .bold)).foregroundColor(Palette.ink)
+                    Text("Free answers to try it").font(.system(size: 9, weight: .bold)).foregroundColor(Palette.ink)
                     Text("Included with every new account").font(.system(size: 9.5)).foregroundColor(Palette.muted)
                         .lineLimit(1).minimumScaleFactor(0.8)
                 }
                 Spacer(minLength: 8)
-                Text("NO CARD").font(.system(size: 7.5, weight: .bold)).foregroundColor(Palette.body)
+                Text("No card").font(.system(size: 7.5, weight: .bold)).foregroundColor(Palette.body)
                     .padding(.horizontal, 7).padding(.vertical, 4)
                     .background(Capsule().fill(Palette.chip))
                     .overlay(Capsule().stroke(Palette.line, lineWidth: 1))
@@ -339,7 +340,16 @@ struct LoginView: View {
                     }
                     .buttonStyle(LoginSecondaryButtonStyle())
                     .disabled(isLoading)
-                    .padding(.bottom, 16)
+                    .padding(.bottom, googlePending ? 6 : 16)
+
+                    if googlePending {
+                        // Waiting for the browser: a way out, so a closed tab never locks this page.
+                        Button("Cancel Google sign-in") { GoogleSignIn.cancel() }
+                            .buttonStyle(.plain)
+                            .font(.system(size: 11.5, weight: .medium)).foregroundColor(Palette.muted)
+                            .padding(.bottom, 12)
+                            .accessibilityLabel("Cancel Google sign-in")
+                    }
 
                     HStack(spacing: 4) {
                         Spacer()
@@ -458,11 +468,13 @@ struct LoginView: View {
         // the loopback server socket for up to 2 minutes per extra tap.
         guard !isLoading else { return }
         isLoading = true
+        googlePending = true
         errorMsg = ""
         let life = self.life
         Task {
             let result = await GoogleSignIn.signIn()
             isLoading = false
+            googlePending = false
             if result.success {
                 UserSession.shared.idToken      = result.idToken
                 UserSession.shared.refreshToken = result.refreshToken

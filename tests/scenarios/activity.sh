@@ -69,5 +69,23 @@ sleep 0.3; kill $MOCK 2>/dev/null
 KEPT=$(python3 -c "import json;print(len(json.load(open('$Q'))))" 2>/dev/null || echo 0)
 [ "$KEPT" -ge 1 ] && ok "the events stay on disk for later ($KEPT kept)" || no "nothing kept on disk after a 404"
 
+# A refused sign in (401 even after one refresh): one try and its retry, then a 10 minute pause (Windows MAC_CATCHUP 2026-11-16).
+launch 401
+sleep 34
+T=$(batches | wc -l | tr -d ' ')
+cmd quitapp; gone || kill $PID 2>/dev/null
+sleep 0.3; kill $MOCK 2>/dev/null
+[ "$T" -le 2 ] && ok "refused twice (401): the app paused sending ($T posts in 34 s, was 2 every 10 s)" || no "the app kept posting after a refused sign in ($T posts in 34 s)"
+
+# Sign out: that account's events go out with its own token, and none are left to go out under the next sign in.
+launch ""
+sleep 12
+cmd signout; sleep 3
+cmd quitapp; gone || kill $PID 2>/dev/null
+sleep 0.3; kill $MOCK 2>/dev/null
+sent | grep -q 'signed_out' && ok "signed_out went out with the leaving account's token" || no "signed_out was not sent at sign out"
+LEFT=$(python3 -c "import json;print(sum(1 for e in json.load(open('$Q')) if e.get('uid')))" 2>/dev/null || echo 0)
+[ "$LEFT" = "0" ] && ok "no event of the signed out account is left on disk for the next person" || no "$LEFT events of the signed out account are still queued"
+
 [ $fail -eq 0 ] && echo "ACTIVITY: all checks passed" || echo "ACTIVITY: FAILED"
 exit $fail

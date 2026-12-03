@@ -439,6 +439,7 @@ nonisolated final class SystemAudioTapper {
                     }
                 }
                 close(fd)
+                close(probe)   // was left open on every stop and every reopen: one handle a reconnect (review 2026-12-02)
             }
         }
         t.stackSize = 512 * 1024

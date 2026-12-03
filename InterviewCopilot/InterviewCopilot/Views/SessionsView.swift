@@ -150,7 +150,7 @@ struct SessionsView: View {
             .overlay(RoundedRectangle(cornerRadius: 9).stroke(SP.line, lineWidth: 1))
             .padding(.horizontal, 14).padding(.bottom, 14)
 
-            Text("INTERVIEWS").font(.system(size: 9, weight: .bold)).foregroundColor(SP.faint)
+            Text("Interviews").font(.system(size: 9, weight: .bold)).foregroundColor(SP.faint)
                 .padding(.horizontal, 18).padding(.bottom, 6)
 
             if sessions.isEmpty {
@@ -297,7 +297,7 @@ struct SessionsView: View {
         VStack(alignment: .leading, spacing: 8) {
             VStack(alignment: .leading, spacing: 6) {
                 HStack(spacing: 8) {
-                    Text("INTERVIEWER").font(.system(size: 9, weight: .bold)).foregroundColor(SP.faint)
+                    Text("Interviewer").font(.system(size: 9, weight: .bold)).foregroundColor(SP.faint)
                     Text(p.kind.rawValue).font(.system(size: 8.5, weight: .bold)).foregroundColor(SP.color(for: p.kind))
                 }
                 Text(p.question).font(.system(size: 13, weight: .medium)).foregroundColor(SP.text)
@@ -309,7 +309,7 @@ struct SessionsView: View {
 
             if !p.answer.isEmpty {
                 VStack(alignment: .leading, spacing: 8) {
-                    Text("AI ANSWER").font(.system(size: 9, weight: .bold)).foregroundColor(SP.green)
+                    Text("AI answer").font(.system(size: 9, weight: .bold)).foregroundColor(SP.green)
                     Text(p.spokenAnswer).font(.system(size: 12.5)).foregroundColor(Color(hex: "#DCE4F0"))
                         .lineSpacing(4).fixedSize(horizontal: false, vertical: true)
                     if !p.moreToSay.isEmpty {

@@ -83,7 +83,10 @@ class MainViewModel {
     }
     var showThinking = false
     var thinkingText = "Thinking..."
-    var resumeText = ""
+    var resumeText = "" {
+        // The resume's pieces of work are searchable like stories (Windows 2026-11-29), built off the main thread.
+        didSet { if resumeText != oldValue { let text = resumeText; DispatchQueue.global(qos: .utility).async { StoryBank.setResume(text) } } }
+    }
     var resumeLocked = false
     var liveHints = ""               // freeform hints the candidate types to steer answers live
     var savedResumes: [String] = []  // cached list (avoids disk reads on every UI render)
@@ -146,6 +149,22 @@ class MainViewModel {
         let pay = payRate.trimmingCharacters(in: .whitespacesAndNewlines)
         if !pay.isEmpty      { lines.append("Pay expectation: \(pay)") }
         return lines.joined(separator: "\n")
+    }
+
+    /// The setup panel's answers, company and hints, handed to the prompt builder before each answer (Windows MainWindow sets
+    /// PromptBuilder.WorkType ... the same way). "Not specified" is left empty, so an unanswered field never becomes an answer.
+    func applyScreeningAnswers(to builder: PromptBuilder) {
+        func clean(_ v: String) -> String { v == Self.notSpecified ? "" : v.trimmingCharacters(in: .whitespacesAndNewlines) }
+        builder.workType       = clean(isIndia ? inWorkType : workType)
+        builder.workAuth       = isIndia ? "" : clean(workAuth)
+        builder.availability   = isIndia ? "" : clean(canStart)
+        builder.workLocation   = clean(isIndia ? inWorkLocation : workLocation)
+        builder.payExpectation = (isIndia ? inPay : payRate).trimmingCharacters(in: .whitespacesAndNewlines)
+        builder.noticePeriod   = isIndia ? clean(inNotice) : ""
+        builder.offersInHand   = isIndia ? clean(inOffers) : ""
+        builder.companyName    = companyName
+        builder.jobDesc        = jobDescription
+        builder.liveHints      = liveHints
     }
 
     var jobContext: String {
@@ -392,6 +411,10 @@ class MainViewModel {
         didAppear = true
         ActivityLog.start()
         ActivityLog.record("app_opened", ActivityLog.machineProps())
+        FreezeWatchdog.shared.start(dataFolder: engine.appDataFolder)   // tells admin when the window stops answering (Windows round 40)
+        // The candidate's own stories (Windows 2026-11-29 story bank), read off the main thread.
+        StoryBank.fileURL = engine.appDataFolder.appendingPathComponent("story-bank.json")
+        StoryBank.load()
         // Apply the persisted Stealth Mode setting to the window immediately — default is
         // ON, so a fresh install is invisible to screen sharing/recording from the first
         // frame, not just after the user finds a toggle somewhere.
@@ -477,12 +500,12 @@ class MainViewModel {
         // Coming back to the window (from the website, after paying) asks again for an empty balance.
         focusObserver = NotificationCenter.default.addObserver(
             forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
-            Task { @MainActor [weak self] in self?.refreshEmptyBalanceOnFocus() }
+            Task { @MainActor [weak self] in self?.refreshEmptyBalanceOnFocus(); self?.checkLatePermissionGrant() }
         }
         // The window can take focus without the app activating (a panel that does not activate), so a window becoming key counts too.
         keyWindowObserver = NotificationCenter.default.addObserver(
             forName: NSWindow.didBecomeKeyNotification, object: nil, queue: .main) { [weak self] _ in
-            Task { @MainActor [weak self] in self?.refreshEmptyBalanceOnFocus() }
+            Task { @MainActor [weak self] in self?.refreshEmptyBalanceOnFocus(); self?.checkLatePermissionGrant() }
         }
         restoreSession()
         // Proven, not trusted: test the hiding 4 s after start, before any interview (Windows, 2026-10-22).
@@ -505,6 +528,8 @@ class MainViewModel {
 
     func reconnectAfterWake() {
         lastWakeAt = Date()
+        // The time asleep is not listening time: the meter starts again from the wake.
+        if listeningSince != nil { listeningSince = Date() }
         dlog("WAKE: the Mac woke up; reconnecting speech in \(Self.wakeReconnectDelay)s instead of waiting for the old connection to time out", tag: "SM")
         // The answer connection that was open when the lid closed is dead too. Drop it now and open a fresh one
         // (again below, once the adapter is back), so the first question meets a warm connection, not a dead socket.
@@ -610,6 +635,7 @@ class MainViewModel {
     private func checkAndRequestPermissions() {
         permInputMonitoring = MainViewModel.inputMonitoringGranted()
         permAccessibility   = AXIsProcessTrusted()
+        permissionsKnown = true
         // CGPreflightScreenCaptureAccess() is a cheap, one-shot status READ (not a capture
         // call), so it's safe here — the old "never call it" note was about repeatedly
         // POLLING actual ScreenCaptureKit content APIs, which shows a persistent "Currently
@@ -744,7 +770,16 @@ class MainViewModel {
         self.permInputMonitoring = inputMonitoring
         let prevAX = self.permAccessibility
         self.permAccessibility   = accessibility
+        let micWasGranted = self.permMicrophone
         self.permMicrophone      = micStatus == .authorized
+        // The microphone allowed later in System Settings: the engine picked its sources at start (computer sound only), so it
+        // starts again with the microphone, as the in-app prompt already does. Otherwise the candidate was never heard until
+        // something else restarted it (review 2026-12-02).
+        if !micWasGranted && self.permMicrophone && self.engine.isRunning {
+            dlog("PERM: the microphone was allowed in System Settings; restarting the engine with it", tag: "PERM")
+            self.primeMicIfPermitted()
+            self.restartEngineForSettingChange()
+        }
         self.micDenied           = micStatus == .denied
         // CGPreflightScreenCaptureAccess() is a cheap status READ, safe to poll —
         // it's actually calling into ScreenCaptureKit content (SCShareableContent
@@ -793,6 +828,13 @@ class MainViewModel {
         let newlyGranted = (!prevAX && self.permAccessibility) || (!prevScreenRec && self.permScreenRecording)
         if newlyGranted {
             dlog("Accessibility=\(self.permAccessibility) ScreenRecording=\(self.permScreenRecording) newly granted — relaunching so both take effect", tag: "PERM")
+            self.permissionRelaunchPending = true
+        }
+        // Never in the middle of an interview: the relaunch quit the app while it was listening or writing an answer, even after
+        // "Keep running" on the close question (its forced exit ran anyway), dropping the unbilled minutes and the engine's
+        // goodbye (review 2026-12-02). It waits for the Setup page.
+        if self.permissionRelaunchPending, self.appStep != .interview, !self.isProcessing, !self.isScreenAnalyzing {
+            self.permissionRelaunchPending = false
             MainViewModel.relaunchApp()
         }
         // Safety net for the global-Space gate: re-sync it every second for the
@@ -803,7 +845,8 @@ class MainViewModel {
         // (like opening the debug log) happened to trigger a refresh.
         self.refreshHotkeyGate()
         // Stop after 5 min from the first activation, even across multiple reopens.
-        if let start = self.permPollingStarted, Date().timeIntervalSince(start) > 300 {
+        // ...but never while a relaunch waits for the interview to end: it would be lost (review 2026-12-02).
+        if let start = self.permPollingStarted, Date().timeIntervalSince(start) > 300, !self.permissionRelaunchPending {
             let t = self.permTimer
             self.permTimer = nil
             self.permPollingStarted = nil
@@ -860,6 +903,29 @@ class MainViewModel {
     /// icon again) — the single-instance guard in InterviewCopilotApp.swift checks this so
     /// it doesn't mistake this deliberate handoff for a duplicate and kill the new instance.
     static let relaunchEnvKey = "INTERVIEWCOPILOT_RELAUNCHING"
+
+    /// A permission was granted that needs a relaunch; done once the interview is over (see the permission poll).
+    private var permissionRelaunchPending = false
+
+    /// Accessibility allowed after the 5-minute permission poll stopped: the global keys stayed dead with no message until a
+    /// relaunch (review 2026-12-02). Checked when the window gets focus and when an interview ends; the relaunch still never
+    /// happens in the middle of an interview.
+    private var permissionsKnown = false
+
+    func checkLatePermissionGrant() {
+        // Only once the first permission check has run: before it, permAccessibility is simply not known yet, and a
+        // relaunch from here would start the next copy in the same state (a loop).
+        guard permissionsKnown else { return }
+        if !permAccessibility && AXIsProcessTrusted() {
+            permAccessibility = true
+            permissionRelaunchPending = true
+            dlog("PERM: Accessibility was allowed after launch; relaunching once no interview is running", tag: "PERM")
+        }
+        if permissionRelaunchPending, appStep != .interview, !isProcessing, !isScreenAnalyzing {
+            permissionRelaunchPending = false
+            MainViewModel.relaunchApp()
+        }
+    }
 
     static func relaunchApp() {
         guard !isRelaunching else { return }
@@ -1258,6 +1324,8 @@ class MainViewModel {
 
     /// - Parameter balanceRechecked: an empty balance has just been asked for again, so it is now believed.
     private func startAI(manualQuestion: String? = nil, balanceRechecked: Bool = false) {
+        // Used by the answer if it matched (streamAnswer takes it); anything still here was not (a canned reply, the screen).
+        defer { NetworkClient.shared.dropEarlyAsk("not used by this answer") }
         let diarySource = diaryNextTyped ? "typed" : "voice"
         diaryNextTyped = false
         let q = manualQuestion ?? extractLatestQuestion(from: transcript)
@@ -1285,7 +1353,12 @@ class MainViewModel {
         // a permission wall on their first question: without it we answer from what was
         // said, which is the answer the app gave before screen answers existed.
         let canReadScreen = CGPreflightScreenCaptureAccess() || DeveloperOverrides.screenImagePath != nil
-        let namesTheScreen = PromptBuilder.refersToScreen(q)
+        // A turn the app answers itself never reads the screen: "Can you see my screen now?" is a call check, "Let me share
+        // my screen" a hold, and "That's all from my side" after a screen answer a closing (Windows round 24). Each went down
+        // the screen path and cost a screen read.
+        let answeredHere = InstantReplies.holdResponse(q) != nil || PromptBuilder.shared.isGreetingOrSmallTalk(q)
+            || PromptBuilder.isInterviewEndStatement(q)
+        let namesTheScreen = PromptBuilder.refersToScreen(q) && !answeredHere
 
         // ASKED ABOUT THE SCREEN, AND WE CANNOT SEE IT.
         //
@@ -1308,7 +1381,7 @@ class MainViewModel {
             return
         }
         let inheritsScreen = lastAnswerUsedScreen && screenFollowUpBudget > 0
-            && !PromptBuilder.isPersonalQuestion(q)
+            && !PromptBuilder.isPersonalQuestion(q) && !answeredHere
         let aboutTheScreen = isWatchMode && canReadScreen && (namesTheScreen || inheritsScreen)
         if namesTheScreen && isWatchMode && canReadScreen {
             screenFollowUpBudget = maxScreenFollowUps       // refilled by an explicit ask
@@ -1372,8 +1445,11 @@ class MainViewModel {
         // Light up the STAR badge when this is a behavioral question
         if case .behavioral = qType { answerIsBehavioral = true } else { answerIsBehavioral = false }
 
-        if builder.isGreeting(q)  { finishAI(question: q, answer: builder.getGreetingResponse());  return }
-        if builder.isSmallTalk(q) { finishAI(question: q, answer: builder.getSmallTalkResponse()); return }
+        // Replies that fit what was said, calmly (Windows round 25).
+        if builder.isGreeting(q)  { finishAI(question: q, answer: InstantReplies.greetingResponse(said: q), remember: false);  return }
+        if builder.isSmallTalk(q) { finishAI(question: q, answer: InstantReplies.smallTalkResponse(said: q), remember: false); return }
+        // Holds, acknowledgements and call checks: nothing to answer, so no request and no charge (Windows round 24).
+        if let reply = InstantReplies.holdResponse(q) { finishAI(question: q, answer: reply, remember: false); return }
         // A repeat "any other questions?" or the final sign-off gets a short, human reply
         // instead of another invented question. The first invitation still reaches the model.
         // Same order as Windows. See PromptBuilder.closingResponse.
@@ -1382,16 +1458,13 @@ class MainViewModel {
         // with no answer and no log — "Kafka partitions?" got nothing. Windows removed the
         // same step: when the turn is uncertain, the model decides, never a local guess.
 
-        let messages = builder.buildMessages(resumeFacts: resumeFacts, currentQuestion: q,
-                                             qTypeHint: qType, drillDownHint: isDrill,
-                                             jobContext: jobContext,
-                                             hints: liveHints, screening: screeningContext)
         let provider = Self.providerLabel
         // Amber at two answers left or fewer, in answers, never credits.
         let lowBanner = (session.creditsKnown && !session.isUnlimited && PlanFacts.isLow(session.credits) && !PlanFacts.isEmpty(session.credits))
             ? PlanFacts.lowWarning(credits: session.credits, freeTrial: onFreeTrial) + "\n\n" : ""
 
-        aiAnswer = "Q: \(q)\n\n\(lowBanner)"
+        // Reading an older answer is not interrupted: the new one starts underneath, one ⌃⌥→ away (as it streams and finishes).
+        if historyIndex != nil { liveAnswer = "Q: \(q)\n\n\(lowBanner)"; liveTranscript = q } else { aiAnswer = "Q: \(q)\n\n\(lowBanner)" }
         var accumulated = ""
         var tokenCount = 0
         resumeLocked = true
@@ -1400,14 +1473,12 @@ class MainViewModel {
         // A question is about to take the line: a picture or words still going up stop first.
         NetworkClient.shared.dropEarlyUploadForQuestion()
 
-        let msgArr: [[String: String]] = messages.compactMap { dict in
-            guard let role = dict["role"], let content = dict["content"] else { return nil }
-            return ["role": role, "content": content]
-        }
+        let msgArr = answerMessages(for: q, resumeFacts: resumeFacts, qType: qType, isDrill: isDrill)
 
-        // Capture the current generation. If the user clears / starts a new answer
-        // mid-stream, answerEpoch changes and these stale callbacks are ignored.
-        let epoch = answerEpoch
+        // Capture the current generation. If the user clears / starts a new answer mid-stream, these stale callbacks are
+        // ignored. Looking at an older answer (⌃⌥← / ⌃⌥→) does not replace it: that used to drop the answer mid-stream,
+        // lose an answer already charged for and leave the app busy (the same bug the screen read had, 92ec3e5).
+        let epoch = answerStreamEpoch
 
         // Time the answer. This app is sold on being fast and has never measured itself, so
         // "it feels slow" had no number attached and no way to tell WHERE the time goes:
@@ -1417,10 +1488,13 @@ class MainViewModel {
         let heardEndAt = lastUtteranceEndAt
         var firstWordsMs = -1
 
+        // Whether the answer came from the request asked early (diary answer_shown early=true/false, Windows 2026-11-29).
+        var usedEarly = false
         NetworkClient.shared.streamAnswer(
             question: q, resume: resumeText, provider: provider, messages: msgArr,
+            onUsedEarly: { usedEarly = true },
             onToken: { [weak self] token in
-                guard let self = self, self.answerEpoch == epoch else { return }
+                guard let self = self, self.answerStreamEpoch == epoch else { return }
                 accumulated += token; tokenCount += 1
                 if tokenCount == 1 {
                     self.showThinking = false
@@ -1439,22 +1513,25 @@ class MainViewModel {
                     // The same cleaning the finished answer gets, so a hand-back ("let me know if you want
                     // more") is never shown and then removed, and fences never show raw.
                     let soFar = AnswerLayout.composeSpokenAnswer(self.cleanAIOutput(accumulated), allowClosingQuestion: allowClosingQuestion)
-                    self.aiAnswer = "Q: \(q)\n\n\(lowBanner)\(soFar)"
+                    let shown = "Q: \(q)\n\n\(lowBanner)\(soFar)"
+                    // While an older answer is being read the new one fills in underneath, one ⌃⌥→ away.
+                    if self.historyIndex != nil { self.liveAnswer = shown } else { self.aiAnswer = shown }
                 }
             },
             onDone: { [weak self] in
-                guard let self = self, self.answerEpoch == epoch else { return }
+                guard let self = self, self.answerStreamEpoch == epoch else { return }
                 dlog(String(format: "LATENCY: complete in %.2fs (%d tokens)",
                             Date().timeIntervalSince(askedAt), tokenCount), tag: "PERF")
                 let final = AnswerLayout.composeSpokenAnswer(self.cleanAIOutput(accumulated), allowClosingQuestion: allowClosingQuestion)
                 self.finishAI(question: q, answer: final, prefix: "Q: \(q)\n\n\(lowBanner)",
                               historyAnswer: accumulated)
                 let wordsShown = ActivityLog.wordCount(final)
-                ActivityLog.record("answer_shown", ["ms_to_first_words": firstWordsMs, "ms_total": Int(Date().timeIntervalSince(askedAt) * 1000), "source": diarySource, "words": wordsShown])
+                ActivityLog.record("answer_shown", ["ms_to_first_words": firstWordsMs, "ms_total": Int(Date().timeIntervalSince(askedAt) * 1000), "source": diarySource, "words": wordsShown, "early": usedEarly])
                 Task { [weak self] in await self?.fetchCredits() }
             },
             onError: { [weak self] err in
-                guard let self = self, self.answerEpoch == epoch else { return }
+                guard let self = self, self.answerStreamEpoch == epoch else { return }
+                self.returnToLive()   // a failed answer is said where they are looking
                 if err == "NO_CREDITS" {
                     self.showOutOfAnswers()
                 }
@@ -1652,6 +1729,13 @@ class MainViewModel {
         case "source-interviewer": noteTurnSource("interviewer")   // what the engine's ">>> SOURCE" lines do, for tests
         case "source-candidate": noteTurnSource("candidate")
         case "signout": signOut()
+        case "stealth-off": setStealthModeEnabled(false)
+        case "stealth-on":  setStealthModeEnabled(true)
+        case "reopen":  _ = NSApp.delegate?.applicationShouldHandleReopen?(NSApp, hasVisibleWindows: false)   // what the Dock does
+        #if DEBUG
+        case let c where c.hasPrefix("freezemain "):   // tests only: hold the main thread, as a real freeze would
+            Thread.sleep(forTimeInterval: Double(c.dropFirst("freezemain ".count)) ?? 0)
+        #endif
         case "login":    NotificationCenter.default.post(name: .showLogin, object: nil)
         case "snap-sessions":     snapshot(AnyView(SessionsView(preview: Self.demoSessions)), name: "sessions")
         case "snap-sessions-short": snapshot(AnyView(SessionsView(preview: Array(Self.demoSessions.reversed()))), name: "sessions-short")
@@ -1720,15 +1804,18 @@ class MainViewModel {
         case "updateready": AppUpdater.shared.state = .ready("9.9.9")
         case "key-a":     handleModeShortcut(.answerMode)     // ⌃⇧A
         case "space":     handleSpacePress(source: "FLOW")   // the Space key: listen, or send what was heard
+        case "holdstate": dlog("FLOWSTATE: server holds early answers=\(NetworkClient.shared.serverHoldsAnswers)", tag: "FLOW")
         case "stallstart": StallMonitor.start(); StallMonitor.reset()
         case "stallreport": dlog("STALL: \(StallMonitor.summary)\nSTALL timeline: \(StallMonitor.timeline)", tag: "FLOW")
         #endif
-        case "dump":     dlog("FLOWSTATE: step=\(appStep) sessions=\(sessionsOpen) answer='\(aiAnswer.prefix(60).replacingOccurrences(of: "\n", with: " "))' transcript='\(transcript.prefix(40))' shownQuestion='\(transcriptForDisplay.prefix(40))' history=\(answerHistory.count) detailed=\(answerDetailed) badge='\(creditsText)' plan='\(creditsPlanText)' alert='\(alertTitle)' phoneonly=\(phoneOnlyHidden) auto=\(autoModeEnabled) screenshare='\(screenShareState.label)' update='\(updateNoticeText)' hint='\(aiAnswerHint.prefix(50))'", tag: "FLOW")
+        case "dump":     dlog("FLOWSTATE: step=\(appStep) sessions=\(sessionsOpen) answer='\(aiAnswer.prefix(60).replacingOccurrences(of: "\n", with: " "))' transcript='\(transcript.prefix(40))' shownQuestion='\(transcriptForDisplay.prefix(40))' history=\(answerHistory.count) detailed=\(answerDetailed) badge='\(creditsText)' plan='\(creditsPlanText)' alert='\(alertTitle)' phoneonly=\(phoneOnlyHidden) panelshown=\(mainPanel?.isVisible ?? false) pointerrects=\(NSApp.windows.filter { $0.areCursorRectsEnabled }.count)of\(NSApp.windows.count) auto=\(autoModeEnabled) screenshare='\(screenShareState.label)' update='\(updateNoticeText)' hint='\(aiAnswerHint.prefix(50))'", tag: "FLOW")
         default:
             // "ask What is a queue?" types the question into the Ask bar and sends it.
             if action.hasPrefix("ask ") { askManually(String(action.dropFirst(4))) }
             #if DEBUG
             if action.hasPrefix("clickat ") { debugClick(action) }
+            // "earlyask What is a queue?": what Auto does when it hears that question end, without a speech engine (tests).
+            if action.hasPrefix("earlyask ") { maybeAskEarly(raw: "", forcedQuestion: String(action.dropFirst("earlyask ".count))) }
             #endif
         }
     }
@@ -1808,6 +1895,7 @@ class MainViewModel {
         refreshHotkeyGate()
         updateMicUI()
         dlog("INTERVIEW: started (\(autoModeEnabled ? "Auto" : "Manual"), microphone and computer sound)", tag: "FLOW")
+        ScreenOcr.warmUp()   // the first screen read of the interview does not wait for the text reader to load
         diaryTurnPause = false
         ActivityLog.record("interview_started", ["mode": autoModeEnabled ? "auto" : "manual"])
         if phoneOnly {
@@ -1870,6 +1958,10 @@ class MainViewModel {
         sessionsOpen = true
         refreshHotkeyGate()
         if hadSession { dlog("INTERVIEW: session \(number) finished and opened in Past sessions", tag: "FLOW") }
+        // Phone only hid every window for the interview; once it is over they come back, or the app (no Dock icon) could
+        // only be found again with a shortcut (review 2026-12-02: Stop pressed on the phone left it hidden).
+        if phoneOnlyHidden { setPhoneOnlyHidden(false, why: "interview finished") }
+        checkLatePermissionGrant()
         ActivityLog.record("interview_finished", ["minutes": diaryMinutes, "answers": diaryAnswers])
         return nil
     }
@@ -1950,6 +2042,11 @@ class MainViewModel {
         }
     }
 
+    /// How many times answerEpoch moved only because the answer history was browsed.
+    private var historyEpochBumps = 0
+    /// answerEpoch without the history browsing: it moves only when an answer is replaced, so a stream checks this.
+    var answerStreamEpoch: Int { answerEpoch - historyEpochBumps }
+
     func returnToLive() {
         guard historyIndex != nil else { return }
         historyIndex = nil
@@ -1958,6 +2055,7 @@ class MainViewModel {
         aiAnswer = liveAnswer
         transcript = liveTranscript
         answerEpoch += 1          // scroll back to the top of the live answer
+        historyEpochBumps += 1    // moving through the history is not a new answer: streams carry on
         dlog("HISTORY: back to the live answer", tag: "HISTORY")
     }
 
@@ -1967,11 +2065,15 @@ class MainViewModel {
         transcript = turn.question
         aiAnswer = turn.answer
         answerEpoch += 1
+        historyEpochBumps += 1
         dlog("HISTORY: showing answer \(i + 1) of \(answerHistory.count)", tag: "HISTORY")
     }
 
+    /// - Parameter remember: false for the app's own instant replies (greetings, holds, call checks, sign-offs): with four turns
+    ///   of history in the prompt, "let me check", "okay" and "can you hear me" pushed the real question out before its
+    ///   follow-up (review 2026-12-02).
     private func finishAI(question: String, answer: String, prefix: String = "",
-                          historyAnswer: String? = nil) {
+                          historyAnswer: String? = nil, remember: Bool = true) {
         answerHistory.append(AnsweredTurn(question: question, answer: answer, at: Date()))
         // Bounded: an interview is dozens of turns, and this is only ever read by a person.
         if answerHistory.count > 60 { answerHistory.removeFirst() }
@@ -1983,7 +2085,7 @@ class MainViewModel {
             newerAnswerWaiting = true
             newerAnswerCount += 1
             lastAnsweredAnswer = answer
-            PromptBuilder.shared.addToHistory(question: question, answer: historyAnswer ?? answer)
+            if remember { PromptBuilder.shared.addToHistory(question: question, answer: historyAnswer ?? answer) }
             appendToSessionLog(q: question, a: answer)
             stopThinkingUI()
             return
@@ -1993,7 +2095,7 @@ class MainViewModel {
         // user reads this aloud to rehearse, and without this the app hears its own answer
         // coming back and treats it as a fresh question.
         lastAnsweredAnswer = answer
-        PromptBuilder.shared.addToHistory(question: question, answer: historyAnswer ?? answer)
+        if remember { PromptBuilder.shared.addToHistory(question: question, answer: historyAnswer ?? answer) }
         appendToSessionLog(q: question, a: answer)
         stopThinkingUI()
     }
@@ -2032,7 +2134,7 @@ class MainViewModel {
         capturingWholeScreen = wholeScreen
         isScreenAnalyzing = true; isProcessing = true; startBusyWatchdog(); updateMicUI()
 
-        Task { await _doScreenCapture(label: wholeScreen ? "MAIN SCREEN" : "THIS SCREEN") }
+        Task { await _doScreenCapture(label: wholeScreen ? "MAIN SCREEN" : "THIS SCREEN", keyRead: wholeScreen) }
     }
 
     // Arms screen answers. While armed and listening, the screen is prepared every 2 seconds
@@ -2063,7 +2165,9 @@ class MainViewModel {
         }
     }
 
-    private func _doScreenCapture(label: String, question: String = "") async {
+    /// - Parameter keyRead: a screen key that reads the whole screen (F9, as Windows' F8). It may answer from the view
+    ///   already sent ahead, but only when a fine fingerprint shows the screen has not changed since (see ScreenPrint).
+    private func _doScreenCapture(label: String, question: String = "", keyRead: Bool = false) async {
         let askedAt = Date()
         // A question about the screen takes the line: a picture still going up stops, so the question has the connection.
         NetworkClient.shared.dropEarlyUploadForQuestion()
@@ -2085,12 +2189,49 @@ class MainViewModel {
         var imageIds: [String]?
         var signature: [UInt8] = []
 
-        if wordsLine {
+        // The view the screen was sent ahead as, when it still shows this screen. The server read it when it arrived, so the
+        // answer skips the read it would otherwise start now (Windows measured 1.0 to 1.6 s of every key press on a coding
+        // screen). Checked on a fresh capture with signatures only, no encode. The coarse signature alone let a key press
+        // answer from a view one typed word out of date; a changed screen is read fresh, never from the ids held.
+        var checked: CGImage?
+        var reusedAhead = false
+        if keyRead, capturingWholeScreen, pendingRegionRect == nil, preparedViewUsableForKey() {
+            let started = Date()
             guard let image = await captureCGImage() else { screenCaptureUnavailable(); return }
+            nonisolated(unsafe) let shot = image
+            let prints = await Self.offMain { (Self.coarseSignature(image: shot), ScreenPrint.fine(shot)) }
+            signature = prints.0
+            let ms = Int(Date().timeIntervalSince(started) * 1000)
+            let ahead = Int(Date().timeIntervalSince(preparedImageAt))
+            let diff = ScreenPrint.describeDifference(preparedFine, prints.1)
+            if ScreenPrint.sameScreenClosely(prints.1, preparedFine), preparedViewUsableForKey(), let id = preparedImageId {
+                imageIds = [id]
+                // The top of a long problem scrolled past is sent too, as usableImageIds does: only the bottom reached the
+                // model when the view was reused (review 2026-12-02).
+                if recentShots.count > 1, let oldest = recentShots.first, oldest.id != id,
+                   Date().timeIntervalSince(oldest.at) < preparedImageLifetime,
+                   (recentShots.last?.bytes ?? 0) + oldest.bytes <= Self.maxTotalShotBytes {
+                    imageIds = [oldest.id, id]
+                }
+                reusedAhead = true
+                // The server hands a view back once, so the id is spent here.
+                preparedImageId = nil; preparedSignature = []; preparedFine = []
+                recentShots.removeAll(); lastKeptSignature = []
+                dlog("SCREEN: key read: the screen matches the view sent ahead \(ahead)s ago; answering from it, no upload (\(ms)ms check; \(diff))", tag: "SCREEN")
+            } else {
+                checked = image
+                dlog("SCREEN: key read: the screen changed since the view sent ahead; reading it fresh (\(ms)ms check; \(diff))", tag: "SCREEN")
+            }
+        }
+
+        if reusedAhead {
+            // Nothing more to capture, read or encode.
+        } else if wordsLine {
+            guard let image = await checkedOrCapture(checked) else { screenCaptureUnavailable(); return }
             nonisolated(unsafe) let shot = image
             signature = await Self.offMain { Self.coarseSignature(image: shot) }
             // The words sent ahead, when the screen has not moved since they were read.
-            imageIds = usableImageIds(matching: signature)
+            imageIds = checked == nil ? usableImageIds(matching: signature) : nil
             if imageIds == nil {
                 let started = Date()
                 if let words = await Self.readWords(from: image) {
@@ -2103,25 +2244,38 @@ class MainViewModel {
                 }
             }
         } else {
-            if capturingWholeScreen, pendingRegionRect == nil, let prepared = freshPreparedShot() {
+            // The raw capture is kept: the signature and the words are read straight off it, and it is encoded
+            // only when the picture is what goes. Encoding first and decoding the PNG back to read its words
+            // (twice: once for the signature, once for the reader) cost a whole screen's encode on every read.
+            var raw: CGImage?
+            if checked == nil, capturingWholeScreen, pendingRegionRect == nil, let prepared = freshPreparedShot() {
                 dlog("SCREEN: using the capture from \(Int(Date().timeIntervalSince(preparedShotDataAt) * 1000))ms ago; no capture wait", tag: "SCREEN")
                 imageData = prepared
+                signature = await Self.offMain { Self.coarseSignature(prepared) }
             } else {
-                imageData = await captureScreen()
+                guard let image = await checkedOrCapture(checked) else { screenCaptureUnavailable(); return }
+                raw = image
+                nonisolated(unsafe) let shot = image
+                signature = await Self.offMain { Self.coarseSignature(image: shot) }
             }
-            guard let data = imageData, !data.isEmpty else { screenCaptureUnavailable(); return }
-            signature = await Self.offMain { Self.coarseSignature(data) }
             // When the picture went up while they were still speaking, the question carries its id and
-            // not two hundred kilobytes. Nil falls back to sending the bytes.
-            imageIds = usableImageIds(matching: signature)
+            // not two hundred kilobytes. Nil falls back to sending the bytes. Never after a key read found the screen changed.
+            imageIds = checked == nil ? usableImageIds(matching: signature) : nil
             // Nothing was sent ahead (Read screen, a screen that moved, an interview that has only just
             // begun). A picture sent now waits for the server to read it: 4 to 16 seconds on the live server,
             // against under one second for the same screen as words. So the words are read here and sent, and
-            // the picture only goes when the screen has hardly any text to read.
+            // the picture only goes when the screen has hardly any text to read. They are read from the same
+            // pixels the picture would have carried, so what the reader sees is unchanged.
+            let whole = capturingWholeScreen
             if imageIds == nil, Self.wordsBeforePicture {
                 let started = Date()
-                let decoded = await Self.offMain { NSBitmapImageRep(data: data)?.cgImage }
-                if let image = decoded, let words = await Self.readWords(from: image) {
+                nonisolated(unsafe) let rawShot = raw
+                let held = imageData
+                let pixels = await Self.offMain { () -> CGImage? in
+                    if let rawShot { return Self.scaledForUpload(rawShot, wholeScreen: whole) }
+                    return held.flatMap { NSBitmapImageRep(data: $0)?.cgImage }
+                }
+                if let image = pixels, let words = await Self.readWords(from: image) {
                     screenWords = words
                     imageData = nil
                     dlog("SCREEN: nothing was sent ahead; read \(words.count) characters from the screen in \(Int(Date().timeIntervalSince(started) * 1000))ms and sending those instead of a picture", tag: "SCREEN")
@@ -2129,6 +2283,11 @@ class MainViewModel {
                     dlog("SCREEN: nothing was sent ahead and the screen has no readable words; sending the picture", tag: "SCREEN")
                 }
             }
+            if imageIds == nil, screenWords == nil, imageData == nil, let rawShot = raw {
+                nonisolated(unsafe) let shot = rawShot
+                imageData = await Self.offMain { Self.encodeCapture(shot, wholeScreen: whole) }
+            }
+            guard imageIds != nil || screenWords != nil || !(imageData ?? Data()).isEmpty else { screenCaptureUnavailable(); return }
         }
 
         dlog("Screen captured: \(imageData?.count ?? 0) bytes\(screenWords != nil ? ", words instead" : "")\(imageIds != nil ? ", sent ahead" : "")", tag: "SCREEN")
@@ -2147,7 +2306,10 @@ class MainViewModel {
         showThinking = true
         var accumulated = ""; var tokenCount = 0
         var firstWordsMs = -1
-        let epoch = answerEpoch   // ignore stale callbacks if the answer is replaced
+        // Ignore stale callbacks if the answer is replaced (Clear, New, a mode change, another read). Looking at an
+        // older answer (⌃⌥← / ⌃⌥→) does not replace it: that used to drop the read mid-stream, leave the app busy
+        // so the next F8 or F9 did nothing for 45 seconds, and lose an answer the server had already charged for.
+        let epoch = answerStreamEpoch
         _ = label
 
         let requestAt = Date()
@@ -2162,7 +2324,7 @@ class MainViewModel {
             imageIds: imageIds,
             screenText: screenWords,
             onToken: { [weak self] token in
-                guard let self = self, self.answerEpoch == epoch else { return }
+                guard let self = self, self.answerStreamEpoch == epoch else { return }
                 accumulated += token; tokenCount += 1
                 if tokenCount == 1 {
                     self.showThinking = false
@@ -2174,18 +2336,21 @@ class MainViewModel {
                 // shows while it streams is cleaned with the same pipeline the finished answer gets, so
                 // headings and fences never show raw and then jump into place at the end.
                 if tokenCount <= 3 || tokenCount % 3 == 0 || token.contains("\n") {
-                    self.aiAnswer = "\(header)\n\n\(AnswerLayout.composeScreenAnswer(accumulated))"
+                    let shown = "\(header)\n\n\(AnswerLayout.composeScreenAnswer(accumulated))"
+                    // While an older answer is being read the new one fills in underneath, one ⌃⌥→ away.
+                    if self.historyIndex != nil { self.liveAnswer = shown } else { self.aiAnswer = shown }
                 }
             },
             onDone: { [weak self] in
-                guard let self = self, self.answerEpoch == epoch else { return }
+                guard let self = self, self.answerStreamEpoch == epoch else { return }
                 let final = AnswerLayout.composeScreenAnswer(accumulated)
                 guard !final.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                    self.returnToLive()
                     self.aiAnswer = "Screen AI returned no answer. Please try again."
                     self.stopThinkingUI()
                     return
                 }
-                self.finishScreenAnswer(header: header, answer: final)
+                self.finishScreenAnswer(header: header, answer: final, raw: accumulated)
                 let wordsShown = ActivityLog.wordCount(final)
                 ActivityLog.record("answer_shown", ["ms_to_first_words": firstWordsMs, "ms_total": Int(Date().timeIntervalSince(askedAt) * 1000), "source": "screen", "words": wordsShown])
                 dlog("Screen analysis complete — \(final.count) chars", tag: "SCREEN")
@@ -2199,8 +2364,18 @@ class MainViewModel {
                 Task { [weak self] in await self?.fetchCredits() }
             },
             onError: { [weak self] err in
-                guard let self = self, self.answerEpoch == epoch else { return }
+                guard let self = self, self.answerStreamEpoch == epoch else { return }
                 dlog("Screen analysis error: \(err)", tag: "SCREEN")
+                self.returnToLive()   // a failed read is said where they are looking
+                // Whatever already arrived stays up. Replacing it with the error took away the part the candidate was already
+                // reading aloud, which a spoken answer that stops part way never does (Windows screen read fix 8).
+                let partial = accumulated.isEmpty ? "" : AnswerLayout.composeScreenAnswer(accumulated)
+                if !partial.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    self.aiAnswer = "\(header)\n\n\(partial)\n\n" + Self.screenAnswerStopped
+                    dlog("SCREEN: the answer stopped part way; the \(partial.count) characters that arrived stay up", tag: "SCREEN")
+                    self.stopThinkingUI()
+                    return
+                }
                 if err == "NO_CREDITS" {
                     // A screen read uses an answer too, so it says exactly the same thing.
                     self.showOutOfAnswers()
@@ -2258,14 +2433,26 @@ class MainViewModel {
     }
 
     /// A finished screen answer: kept in the answer history like every other, so ⌃⌥← and ⌃⌥→ reach older ones.
-    private func finishScreenAnswer(header: String, answer: String) {
+    private func finishScreenAnswer(header: String, answer: String, raw: String = "") {
         answerHistory.append(AnsweredTurn(question: header, answer: answer, at: Date()))
         if answerHistory.count > 60 { answerHistory.removeFirst() }
-        aiAnswer = "\(header)\n\n\(answer)"
-        PromptBuilder.shared.addToHistory(question: "Analyze what is on my screen", answer: answer)
+        if historyIndex != nil {
+            // Reading an older answer is not interrupted, the same as a spoken answer (finishAI).
+            liveAnswer = "\(header)\n\n\(answer)"
+            newerAnswerWaiting = true
+            newerAnswerCount += 1
+        } else {
+            aiAnswer = "\(header)\n\n\(answer)"
+        }
+        // With its SCREEN NOTES, which the shown answer leaves out: they are written for the follow-up questions (Windows fix 5).
+        PromptBuilder.shared.addToHistory(question: "Analyze what is on my screen",
+                                          answer: AnswerLayout.screenAnswerForHistory(shown: answer, raw: raw))
         appendToSessionLog(q: "[Screen Analysis]", a: answer)
         stopThinkingUI()
     }
+
+    /// Said under a screen answer whose stream stopped part way, after the part that arrived.
+    static let screenAnswerStopped = "The rest of this answer did not arrive. Press F9 to read the screen again."
 
     /// Phrases the answer uses when it cannot see all of the question. NEED: is what the prompt asks for; the
     /// rest are what the model writes when it follows the spirit and not the letter.
@@ -2378,6 +2565,26 @@ class MainViewModel {
     private var preparedImageId: String?
     private var preparedImageAt: Date = .distantPast
     private var preparedSignature: [UInt8] = []
+    /// The fine fingerprint of the view behind preparedImageId (ScreenPrint), set with it.
+    private var preparedFine: [UInt8] = []
+    /// Which capture is newest, and which one the id held shows. They differ while the newest view of a changed screen is
+    /// still going up, or after its upload failed.
+    private var captureSerial = 0
+    private var uploadedCaptureSerial = 0
+
+    /// The capture a key read already took to compare with the view sent ahead, or a new one.
+    private func checkedOrCapture(_ checked: CGImage?) async -> CGImage? {
+        if let checked { return checked }
+        return await captureCGImage()
+    }
+
+    /// Whether a view sent ahead can answer a whole-screen key read before the screen itself is checked: watching is on, an
+    /// id is held with its fine fingerprint, it shows the newest capture, and the server still has it.
+    private func preparedViewUsableForKey() -> Bool {
+        isWatchMode && preparedImageId != nil && !preparedFine.isEmpty
+            && ScreenPrint.heldIdShowsNewestCapture(newestCapture: captureSerial, newestUploaded: uploadedCaptureSerial)
+            && Date().timeIntervalSince(preparedImageAt) < preparedImageLifetime
+    }
     private var preparingScreenshot = false
     /// The server holds a cached image for ninety seconds; stay well inside that.
     private let preparedImageLifetime: TimeInterval = 60
@@ -2442,12 +2649,17 @@ class MainViewModel {
         // difference is almost entirely scaling and encoding a screen nobody changed.
         // The 16x16 signature comes straight off the capture, so a still screen stops here.
         nonisolated(unsafe) let shot = image
-        let signature = await Self.offMain { Self.coarseSignature(image: shot) }
-        if Self.signaturesMatch(signature, preparedSignature),
+        let prints = await Self.offMain { (Self.coarseSignature(image: shot), ScreenPrint.fine(shot)) }
+        let signature = prints.0, fine = prints.1
+        // Still only when the fine print matches too: a typed word leaves the 16x16 print alone, and skipping on it left the
+        // view sent ahead out of date, so every F9 after an edit read fresh (review 2026-12-02).
+        if Self.signaturesMatch(signature, preparedSignature), ScreenPrint.sameScreenClosely(fine, preparedFine),
            Date().timeIntervalSince(preparedImageAt) < preparedImageLifetime, preparedImageId != nil {
             preparedShotDataAt = Date()   // the picture on hand still shows what is there
             return
         }
+        captureSerial += 1
+        let serial = captureSerial
 
         let id: String
         let heldBytes: Int
@@ -2487,6 +2699,8 @@ class MainViewModel {
         preparedImageId = id
         preparedImageAt = Date()
         preparedSignature = signature
+        preparedFine = fine
+        uploadedCaptureSerial = max(uploadedCaptureSerial, serial)
         // A moved page is a new view; the same view re-uploaded only replaces the newest.
         let entry = (id: id, bytes: heldBytes, at: Date())
         recentShots.removeAll { Date().timeIntervalSince($0.at) >= preparedImageLifetime }
@@ -2939,23 +3153,24 @@ class MainViewModel {
     /// 2.3-13.4% of a core with screen answers on against 1.1-2.2% with them off, and
     /// almost all of that is encoding a screen that has not changed.
     nonisolated static func encodeCapture(_ cgImage: CGImage, wholeScreen wholeScreenCapture: Bool) -> Data? {
-            // Downscale by the LONGEST edge (the old code only ever considered width, so a
-            // tall narrow window came through far larger than intended).
-            let origW = Double(cgImage.width), origH = Double(cgImage.height)
-            guard origW > 0, origH > 0 else { return nil }
-            // Never upscale, and cap the SHORT edge too — the short edge is what the model
-            // downscales to, so it is the one that decides whether text survives.
-            let shortEdge = min(origW, origH), longEdge = max(origW, origH)
-            let scale: Double
-            if wholeScreenCapture {
-                scale = min(1.0, Self.visionMaxShortEdgeFullScreen / shortEdge,
-                                 Self.visionMaxLongEdgeFullScreen / longEdge)
-            } else {
-                scale = min(1.0, Self.visionMaxEdge / longEdge)
-            }
-            let newW  = max(1, Int((origW * scale).rounded()))
-            let newH  = max(1, Int((origH * scale).rounded()))
+        guard let scaled = scaledForUpload(cgImage, wholeScreen: wholeScreenCapture) else { return nil }
+        // PNG, not JPEG. A screenshot is text on flat colour — the exact case JPEG is
+        // worst at. Its ringing around glyph edges is the difference between the model
+        // reading "l" and reading "1", which in code is a wrong answer.
+        let rep = NSBitmapImageRep(cgImage: scaled)
+        return Self.encodeWithinBudget(rep, width: scaled.width, height: scaled.height)
+    }
 
+    /// A capture scaled to what is uploaded, before any encoding. The words read in place of a picture are
+    /// read from these same pixels.
+    nonisolated static func scaledForUpload(_ cgImage: CGImage, wholeScreen wholeScreenCapture: Bool) -> CGImage? {
+            // Downscale by the LONGEST edge, never upscale, and cap the SHORT edge too for a whole
+            // screen: the short edge is what the model downscales to, so it decides whether text survives.
+            guard let size = ScreenOcr.uploadSize(width: cgImage.width, height: cgImage.height,
+                                                         wholeScreen: wholeScreenCapture, maxEdge: Self.visionMaxEdge,
+                                                         maxShortEdgeWhole: Self.visionMaxShortEdgeFullScreen,
+                                                         maxLongEdgeWhole: Self.visionMaxLongEdgeFullScreen) else { return nil }
+            let newW = size.width, newH = size.height
             guard let ctx = CGContext(
                 data: nil, width: newW, height: newH,
                 bitsPerComponent: 8, bytesPerRow: 0,
@@ -2964,13 +3179,7 @@ class MainViewModel {
             ) else { return nil }
             ctx.interpolationQuality = .high
             ctx.draw(cgImage, in: CGRect(x: 0, y: 0, width: newW, height: newH))
-            guard let scaled = ctx.makeImage() else { return nil }
-
-            // PNG, not JPEG. A screenshot is text on flat colour — the exact case JPEG is
-            // worst at. Its ringing around glyph edges is the difference between the model
-            // reading "l" and reading "1", which in code is a wrong answer.
-            let rep  = NSBitmapImageRep(cgImage: scaled)
-            return Self.encodeWithinBudget(rep, width: newW, height: newH)
+            return ctx.makeImage()
     }
 
     // MARK: - Transcript Polling
@@ -3132,6 +3341,12 @@ class MainViewModel {
             return
         }
         let raw = engine.readLatestTxt()
+        // An early request that no longer fits: more words came, Auto stopped, or it is too old to use. Not while a question
+        // is being sent: that send takes it, or drops it if what it sends differs (Windows TrySubmitAutomaticTurn).
+        if let ask = NetworkClient.shared.earlyAsk, !ask.key.hasPrefix("flow:"), !autoTurnSubmitting, !isProcessing,
+           !autoModeEnabled || !isListening || raw != ask.key || ask.ageMs > AutoTurnDetector.prefetchMaxAgeMs {
+            NetworkClient.shared.dropEarlyAsk(raw == ask.key ? "not sent in time" : "more words came")
+        }
         if raw != lastRawTranscript {
             // The gap since the last words is this speaker's own pace. Anything over two
             // seconds is a turn boundary rather than a pause inside one, so it is not
@@ -3246,6 +3461,17 @@ class MainViewModel {
             dlog("Transcript updated: '\(text.prefix(80))'", tag: "TX")
             transcript = text
             transcriptChangedAt = Date()
+        }
+        // Asked before the speech service's end signal (Windows overnight round 5, 2026-11-29): a question that plainly ended
+        // ("?" after a question opening) and has not changed for 150 ms is asked now. The signal often lands after the app's
+        // own wait is already over. The server holds an early answer until go, so a question that carries on costs nothing.
+        if autoModeEnabled, isListening, !isProcessing, !isScreenAnalyzing, !autoTurnSubmitting, engine.isReady,
+           AutoTurnDetector.shouldAskBeforeSignal(finished: AutoTurnDetector.classifyTurnEnding(text) == .finished,
+                                                  isContinuation: earlyAskWouldContinue, question: text,
+                                                  unchangedFor: Date().timeIntervalSince(transcriptChangedAt)),
+           AutoTurnDetector.isLikelyCompleteQuestion(AutoTurnDetector.lastSentence(text), requireInterrogative: true),
+           AutoTurnDetector.opensLikeQuestion(AutoTurnDetector.lastSentence(text)) {
+            maybeAskEarly(raw: raw)
         }
         // No end of turn from the speech service (see AutoTurnDetector.quietFallbackDue). Once per text, through the same
         // path as the service's own signal, and stamped like the early signal so a late end of turn finds nothing left.
@@ -3508,12 +3734,94 @@ class MainViewModel {
     @ObservationIgnored private var speechFinalTask: Task<Void, Never>?
     private var lastEarlyAnswerAt = Date.distantPast
 
+    // ── Asking early (Windows MainWindow MaybeAskEarly, MAC_CATCHUP 2026-11-29) ─────────────────────────────────────────
+    // The request for a question Auto has just heard end goes out while Auto is still confirming it, held by the server
+    // until go. See NetworkClient.askEarly. Used only when the question then sent is byte for byte the same.
+
+    /// When the early requests of the last minute were made (AutoTurnDetector.canAskEarly).
+    private var earlyAskTimes: [Date] = []
+
+    /// Speech that would be joined onto the question just answered: never asked early (Windows: never for continuations).
+    private var earlyAskWouldContinue: Bool {
+        guard !lastAnsweredQuestion.isEmpty, Date().timeIntervalSince(lastAnsweredAt) < continuationWindow else { return false }
+        let startedAt = pendingSpeechStartedAt ?? Date()
+        return startedAt.timeIntervalSince(lastAnsweredAt) < continuationStartWindow
+            || speechBeganWhileLoading || (pendingSpeechStartedAt != nil && pendingSpeechBeganBeforeAnswer)
+    }
+
+    /// The messages an answer to `q` is asked with. One place, so the early request and the real one are the same bytes.
+    private func answerMessages(for q: String, resumeFacts: String, qType: QuestionType, isDrill: Bool) -> [[String: String]] {
+        // The setup answers, company and hints go in as the Windows prompt builder takes them (MAC_CATCHUP 2026-11-30).
+        applyScreeningAnswers(to: PromptBuilder.shared)
+        let messages = PromptBuilder.shared.buildMessages(resumeFacts: resumeFacts, currentQuestion: q,
+                                                          qTypeHint: qType, drillDownHint: isDrill)
+        return messages.compactMap { dict in
+            guard let role = dict["role"], let content = dict["content"] else { return nil }
+            return ["role": role, "content": content]
+        }
+    }
+
+    /// Asks early for the question Auto would send for this transcript. `forcedQuestion` is the test command's question,
+    /// with no speech behind it.
+    private func maybeAskEarly(raw: String, forcedQuestion: String? = nil) {
+        let net = NetworkClient.shared
+        let key = forcedQuestion.map { "flow:" + $0 } ?? raw
+        if let ask = net.earlyAsk, ask.key == key { return }
+        net.dropEarlyAsk("the question changed")
+        // Only where it cannot cost anyone: a server that holds early answers, and a signed in person (a guest's free
+        // answers are counted per day, and the server does not hold for guests). A sign in about to be refreshed waits.
+        guard net.serverHoldsAnswers, session.isLoggedIn, !session.isGuestSession, !session.tokenNeedsRefresh else { return }
+        let q: String
+        if let forcedQuestion {
+            q = forcedQuestion
+        } else {
+            // The start of a question set aside for a slow speaker would be put back in front: not this question.
+            guard carriedFragments.isEmpty, carriedPrefixForTurn.isEmpty else { return }
+            // The candidate's own words are never asked about while an interviewer is present (as commitBeforeCandidateTail).
+            guard !(interviewerPresent && secondsSinceComputerSound > 3) else { return }
+            q = Self.questionText(from: remainingSpeech(raw))
+        }
+        guard !q.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        // Answered here without a request, or from the screen: nothing to ask early.
+        let builder = PromptBuilder.shared
+        if builder.isGreeting(q) || builder.isSmallTalk(q) || builder.closingResponse(to: q) != nil { return }
+        // Turns answered here, never by the model: a hold or acknowledgement, a call check, a sign-off (Windows MaybeAskEarly
+        // skips TryGetHoldResponse too). Asked early they spent one of the 6 early asks a minute and a server answer slot.
+        if InstantReplies.holdResponse(q) != nil || InstantReplies.isWholeCallCheck(q) || PromptBuilder.isInterviewEndStatement(q) { return }
+        if isWatchMode, PromptBuilder.refersToScreen(q)
+            || (lastAnswerUsedScreen && screenFollowUpBudget > 0 && !PromptBuilder.isPersonalQuestion(q)) { return }
+        // An early request is charged up front and refunded if unused. With the last couple of answers left an unused one
+        // could hold the very answer the real question needs, and a burst could use up the server's 12 a minute.
+        guard session.creditsKnown || session.isUnlimited,
+              PlanFacts.mayAsk(balanceKnown: session.creditsKnown, credits: session.credits,
+                               isUnlimited: session.isUnlimited, minutes: minutesBalance) else { return }
+        let now = Date()
+        earlyAskTimes.removeAll { now.timeIntervalSince($0) >= 60 }
+        guard AutoTurnDetector.canAskEarly(unlimited: session.isUnlimited, answersLeft: PlanFacts.answers(session.credits),
+                                           recentAsks: earlyAskTimes, now: now) else {
+            dlog("PREFETCH: not asked early (fewer than \(AutoTurnDetector.earlyAskMinAnswersLeft) answers left, or \(AutoTurnDetector.earlyAsksPerMinute) this minute)", tag: "AUTO")
+            return
+        }
+        let (qType, isDrill) = builder.classifyQuestion(q)
+        let messages = answerMessages(for: q, resumeFacts: ResumeParser.extractFacts(resumeText), qType: qType, isDrill: isDrill)
+        guard let body = NetworkClient.answerBody(question: q, resume: resumeText, provider: Self.providerLabel, messages: messages) else { return }
+        earlyAskTimes.append(now)
+        net.askEarly(body: body, key: key)
+    }
+
     private func handleSpeechFinal() {
         lastTurnSignalAt = Date()
         guard autoModeEnabled, isListening, !isScreenAnalyzing, !autoTurnSubmitting, engine.isReady else { return }
         let heardAtSignal = engine.readLatestTxt()
         let text = remainingSpeech(heardAtSignal)
         guard AutoTurnDetector.isPlainlyFinished(text) else { return }
+        // The answer's request leaves now, while the short confirmation below runs (Windows ShouldAskEarly, 2026-11-29).
+        let confirmNanos = AutoTurnDetector.speechFinalWaitNanos(tailMergesThisInterview: tailMergesThisInterview)
+        if !isProcessing,
+           AutoTurnDetector.shouldAskEarly(quickPath: true, isContinuation: earlyAskWouldContinue,
+                                           confirmMs: Int(confirmNanos / 1_000_000)) {
+            maybeAskEarly(raw: heardAtSignal)
+        }
         speechFinalTask?.cancel()
         speechFinalTask = Task { @MainActor [weak self] in
             let wait = AutoTurnDetector.speechFinalWaitNanos(tailMergesThisInterview: self?.tailMergesThisInterview ?? 0)
@@ -3658,6 +3966,9 @@ class MainViewModel {
         let startedWithinWindow = startedAt.timeIntervalSince(lastAnsweredAt) < continuationStartWindow
         if !lastAnsweredQuestion.isEmpty, additionWords >= 2, sinceAnswer < continuationWindow,
            startedWithinWindow || speechBeganWhileLoading || saidBeforeAnswer,
+           // The candidate's own words (microphone only, an interviewer present) are never an addition to the question: they
+           // were glued on and answered again, replacing the answer being read and spending an answer (review 2026-12-02).
+           !AutoTurnDetector.ignoreCandidateTurn(micOn: micCaptureActive, source: lastTurnSource, lastInterviewerAt: lastInterviewerTurnAt),
            // ...and it has to be an ADDITION, not the next question. Speaking over the
            // answer used to be enough on its own, which glued separate questions together.
            AutoTurnDetector.isFollowUpAddition(addition),
@@ -3791,6 +4102,16 @@ class MainViewModel {
         if stripped != text {
             dlog("AUTO: dropped an opening greeting — asking '\(stripped.prefix(60))'", tag: "AUTO")
             text = stripped
+        }
+        // "Can you hear me?", "Am I audible?", "Can you see my screen?": checking the call, never a question, whoever says it
+        // (Windows 2026-11-29). Stepped past so it cannot join the question that follows.
+        if InstantReplies.isWholeCallCheck(text) {
+            dlog("AUTO: a call check, not a question — not answering", tag: "AUTO")
+            ActivityLog.record("turn_ignored", ["why": "callcheck"])
+            consumedPrefix = engine.readLatestTxt()
+            pendingSpeechStartedAt = nil
+            transcript = ""
+            return
         }
 
         // Reading the app's own answer back is not a new question. See isEchoOfPrevious —
@@ -3974,8 +4295,8 @@ class MainViewModel {
     /// the end of speech that follows finds only the rest of the candidate's talking.
     private func commitBeforeCandidateTail(_ question: String) {
         let q = AutoTurnDetector.stripLeadingPleasantries(AutoTurnDetector.collapseRepeats(question))
-        // Never answer a pleasantry early — the question it precedes is usually a second behind.
-        guard !PromptBuilder.shared.isGreetingOrSmallTalk(q) else { return }
+        // Never answer a pleasantry early — the question it precedes is usually a second behind. Nor a call check, ever.
+        guard !PromptBuilder.shared.isGreetingOrSmallTalk(q), !InstantReplies.isWholeCallCheck(q) else { return }
         guard !AutoTurnDetector.repeatsQuestion(q, lastAnsweredQuestion),
               !AutoTurnDetector.isEchoOfPrevious(q, lastQuestion: lastAnsweredQuestion,
                                                  lastAnswer: lastAnsweredAnswer) else { return }
@@ -4019,6 +4340,13 @@ class MainViewModel {
            Date().timeIntervalSince(lastAnsweredAt) < AutoTurnDetector.duplicateWindow,
            AutoTurnDetector.repeatsQuestion(asked, lastAnsweredQuestion) {
             dlog("AUTO: the question just answered, again — ignoring: '\(text.prefix(60))'", tag: "AUTO")
+            consumedPrefix = engine.readLatestTxt()
+            pendingSpeechStartedAt = nil
+            return
+        }
+        if InstantReplies.isWholeCallCheck(asked) {
+            dlog("AUTO: a call check, not a question — not answering", tag: "AUTO")
+            ActivityLog.record("turn_ignored", ["why": "callcheck"])
             consumedPrefix = engine.readLatestTxt()
             pendingSpeechStartedAt = nil
             return
@@ -4340,8 +4668,12 @@ class MainViewModel {
         /// starts the clock. nil means nothing has been heard yet.
         static func countableSeconds(start: Date, now: Date, lastWords: Date?) -> Double {
             guard now > start, let lastWords = lastWords else { return 0 }
-            return lastWords > start.addingTimeInterval(-speechWindow) ? now.timeIntervalSince(start) : 0
+            // Never more than one tick and a half at a time: the meter adds time every 5 s, so a longer interval is a Mac
+            // that slept (lid closed mid-interview) or a frozen app, and nobody was listened to. The whole 5 minutes of
+            // a closed lid were billed on the first tick after waking (review 2026-12-02).
+            return lastWords > start.addingTimeInterval(-speechWindow) ? min(now.timeIntervalSince(start), maxInterval) : 0
         }
+        static let maxInterval: TimeInterval = 8
 
         /// Mid-turn: whole minutes only, remainder carried forward.
         static func minutesFromTick(unreported: Double) -> (report: Int, carry: Double) {
@@ -5354,7 +5686,9 @@ class MainViewModel {
     }
 
     func setPhoneOnlyHidden(_ hide: Bool, why: String) {
-        guard hide != phoneOnlyHidden else { return }
+        // Hiding is always done, even when the flag already says hidden: a window brought back another way (the Dock, Finder,
+        // a second launch) left the flag set, and the next Start then left the interview showing on the Mac (review 2026-12-02).
+        guard hide || phoneOnlyHidden else { return }
         if hide {
             phoneOnlyHidden = true
             if showCameraOverlay, let overlay = AnswerOverlayWindow.shared { overlay.orderOut(nil) }
@@ -5397,6 +5731,8 @@ class MainViewModel {
 
     func signOut() {
         ActivityLog.record("signed_out")
+        let (leavingUid, leavingToken) = (session.userId, session.idToken)
+        Task { await ActivityLog.signingOut(uid: leavingUid, token: leavingToken) }
         ActivityLog.setUser("")
         PresenceTracker.shared.stop()
         // Stop eye-mode overlay so its NSPanel and timers don't outlive the session.
@@ -5406,6 +5742,9 @@ class MainViewModel {
         if isWatchMode {
             isWatchMode = false
         }
+        // The listening minutes not yet reported go out with this account's sign-in, before it is cleared: after, the flush in
+        // setLoggedOutUI found nobody signed in and dropped them (review 2026-12-02). At most 3 s, only when there are minutes.
+        flushListeningMeterOnExit(synchronously: true)
         engine.stop(); session.clear(); setLoggedOutUI()
         // setLoggedOutUI() puts the window back on the sign-in page. Nothing else starts: no guest trial (owner, 2026-10-16).
     }
@@ -5431,6 +5770,7 @@ class MainViewModel {
         for name in (try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? [] where AccountScope.isPersonal(name) {
             try? FileManager.default.removeItem(at: dir.appendingPathComponent(name))
         }
+        StoryBank.loadNow()   // the file is gone: the stories in memory are emptied too
         resumeText = ""; companyName = ""; jobDescription = ""; liveHints = ""
         workType = Self.notSpecified; workAuth = Self.notSpecified
         canStart = Self.notSpecified; workLocation = Self.notSpecified; payRate = ""
@@ -5456,6 +5796,12 @@ class MainViewModel {
         transcriptTimer?.invalidate(); transcriptTimer = nil
         thinkingTimer?.invalidate();   thinkingTimer = nil
         creditsTimer?.invalidate();    creditsTimer = nil
+        // Signed out in the middle of an interview: the next person must start on Setup, not inside a running interview with
+        // the microphone open and the clock going (review 2026-12-02).
+        stopListeningForSetup()
+        if appStep == .interview { appStep = .setup }
+        interviewStarted = false
+        if phoneOnlyHidden { setPhoneOnlyHidden(false, why: "signed out") }
         showCreditsBadge = false; creditsText = "—"; endSession()
         showProfile = false
         refreshHotkeyGate()   // re-lock Space out globally now that the user is signed out
@@ -5839,7 +6185,12 @@ class MainViewModel {
             ? "Plug in earphones with a mic and Replysis starts listening by itself."
             : "Replysis is listening to the computer's sound only. Plug in earphones with a mic if you want to practise out loud."
         noMicrophoneAlertTitle = title
-        showAlert(title: title, body: body, reportAs: "no-microphone-minor")
+        showAlert(title: title, body: body)
+        // The inputs this Mac had, and why each was not used, go in the report (Windows MAC_CATCHUP 2026-11-16).
+        let inputs = MicChoice.inputListLine(MicChoice.inputDeviceNames())
+        dlog(inputs, tag: "AUDIO")
+        ClientErrorReporter.noteEngineLine(inputs)   // into the report's detail, as Windows (the message is cut at 200 characters)
+        reportProblem("no-microphone-minor", "\(title). \(body)")
     }
 
     func handleMicrophoneConnected() {
@@ -5917,10 +6268,14 @@ class MainViewModel {
         // mode that had correctly stayed silent look like it had answered wrongly — the
         // user reads a stale reply and blames the new mode for it. Also drops any
         // half-heard transcript, which belongs to the old capture source.
-        answerEpoch += 1
-        isProcessing = false
-        showThinking = false
-        aiAnswer = ""
+        // Hiding for phone only switches to Auto by itself, not by the person's choice: the answer being written (already
+        // paid for, and on its way to the phone) carries on (review 2026-12-02: ⌃⌥H in Manual cancelled it mid-stream).
+        if via != "phone" {
+            answerEpoch += 1
+            isProcessing = false
+            showThinking = false
+            aiAnswer = ""
+        }
         transcript = ""
         resetAutoTurnState()
         // Picking a mode IS the deliberate "start listening" action, so it clears the idle
@@ -6161,10 +6516,12 @@ class MainViewModel {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return "" }
         if trimmed.lowercased().hasPrefix("[screen") { return trimmed }
-        let cleaned = AutoTurnDetector.withoutCandidateTail(
+        // Spoken lead-ins, hesitation sounds and a word said twice go last (Windows overnight rounds 2 and 31), so "Next one
+        // is, what is a deadlock?" reaches the rules as "What is a deadlock?".
+        let cleaned = PromptBuilder.dropSpokenLeadIn(AutoTurnDetector.withoutCandidateTail(
             AutoTurnDetector.stripTrailingStalls(
                 AutoTurnDetector.stripLeadingPleasantries(
-                    AutoTurnDetector.collapseRepeats(trimmed))))
+                    AutoTurnDetector.collapseRepeats(trimmed)))))
         let words = cleaned.split(separator: " ")
         return words.count > 150 ? words.suffix(150).joined(separator: " ") : cleaned
     }
@@ -6181,7 +6538,9 @@ class MainViewModel {
         // adjectives with U+2011 constantly: "statically‑typed", "key‑value", "real‑time". It
         // renders as a hyphen that refuses to wrap, which throws the whole compound onto its
         // own line in the narrow overlay. Windows a191a81.
-        let text = text.replacingOccurrences(of: "\u{2011}", with: "-")
+        // The model's own note about the format, and an empty MORE TO SAY said in words ("No MORE TO SAY"), come off first:
+        // split at the marker, "(Note: No MORE TO SAY section needed.)" showed "section needed.)" as a point (Windows round 97).
+        let text = AnswerClosers.stripFormatNotes(text).replacingOccurrences(of: "\u{2011}", with: "-")
                        .replacingOccurrences(of: "\u{2012}", with: "-")
                        .replacingOccurrences(of: "\u{2212}", with: "-")
         let parts = text.components(separatedBy: Self.moreToSayMarker)
@@ -6200,7 +6559,8 @@ class MainViewModel {
         let s = AnswerLayout.transformProseOnly(text) { prose in
             // Was `\*{1,3}([^*\n]+)\*{1,3}` — any paired asterisk, which shredded every line of code that
             // reached this path. See stripMarkdownPreservingCode.
-            var p = PromptBuilder.stripMarkdownPreservingCode(prose)
+            // List lines get a bullet, never a dash, before the emphasis rule eats a leading asterisk (Windows round 14).
+            var p = PromptBuilder.stripMarkdownPreservingCode(AnswerLayout.listBullets(prose))
             p = p.replacingOccurrences(of: " — ", with: ", ").replacingOccurrences(of: " – ", with: ", ")
                  .replacingOccurrences(of: "—", with: ", ").replacingOccurrences(of: "–", with: ", ")
             for f in ["Certainly! ","Absolutely! ","Of course! ","Great question! ","Sure! ",

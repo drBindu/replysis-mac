@@ -18,8 +18,18 @@ class PromptBuilder {
     private var coveredTopics: Set<String> = []
     private var mentionedExamples: Set<String> = []
     private var lockedFacts: [String: String] = [:]
-    private var cachedSystemPrompt: String?
-    private var cachedResumeFacts: String?
+    // ── What the candidate set on the setup panel and in the job fields (Windows PromptBuilder.WorkType ...). Empty
+    // whenever a field was left alone, so an unanswered field never turns into a confident answer.
+    var workType = ""
+    var workAuth = ""
+    var availability = ""
+    var workLocation = ""
+    var payExpectation = ""
+    var noticePeriod = ""     // India
+    var offersInHand = ""     // India
+    var companyName = ""
+    var jobDesc = ""
+    var liveHints = ""
 
     // MARK: - Fact Patterns (same as C# FactPatterns)
     private let factPatterns: [(key: String, qTriggers: [String], aKeywords: [String])] = [
@@ -359,9 +369,9 @@ class PromptBuilder {
         coveredTopics.removeAll()
         mentionedExamples.removeAll()
         lockedFacts.removeAll()
-        cachedSystemPrompt = nil
-        cachedResumeFacts = nil
+        liveHints = ""   // hints reset each session; company and job persist (Windows ClearHistory)
     }
+
 
     func isGreeting(_ q: String) -> Bool {
         let t = q.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -384,9 +394,8 @@ class PromptBuilder {
     /// It used to ask whether the text CONTAINED "how are you", or contained "how" and "going"
     /// anywhere at all. So "How would you handle a whole region going down?" was answered "Doing
     /// really well, thanks! Excited to be here" — measured in sessions 77 to 83 — and "Hello, how
-    /// are you, what is Java" got the same, with the Java question thrown away. A rule that
-    /// matches the middle of a sentence cannot tell small talk from an interview question that
-    /// shares three ordinary words. The whole thing has to BE the pleasantry.
+    /// are you, what is Java" got the same, with the Java question thrown away. The whole thing has
+    /// to BE the pleasantry.
     func isSmallTalk(_ q: String) -> Bool {
         let phrases: Set<String> = [
             "how are you", "how are you doing", "how r u", "how are u",
@@ -399,23 +408,20 @@ class PromptBuilder {
             "thanks for joining", "thank you for joining", "thanks for having me",
             "thanks for coming in", "thank you for coming in",
             "how was your day", "how is your evening", "how's your evening", "how is your night",
-            // "What's up?" is how many people open a call. It used to reach the model, which answered it as a
-            // question about the Unix "up" command (seen live on Windows: a paragraph on process tables in
-            // reply to "Hello. What's up?"). Windows 1.0.31, item 27.
+            // "What's up?" used to reach the model, which answered it as a question about the Unix "up" command.
             "what's up", "whats up", "what is up", "what up", "wassup", "what's new", "whats new",
             "what's going on", "whats going on", "how's life", "hows life", "how's everything going",
             "good to see you", "nice to see you", "great to see you",
             "hope you're doing well", "hope you are doing well",
+            // "well" is a trailing word stripped before matching, so the phrase is also tried without it (Windows round 25 test).
+            "hope you're doing", "hope you are doing",
         ]
-        // A speech recogniser may write the curly apostrophe; the phrases above use the straight one.
         var words = q.lowercased().replacingOccurrences(of: "\u{2019}", with: "'")
             .split(whereSeparator: { !$0.isLetter && $0 != "'" })
             .map(String.init)
-        // A greeting in front and a politeness behind are part of the same pleasantry.
         let openers: Set<String> = ["hi", "hello", "hey", "yo", "good", "morning", "afternoon",
                                     "evening", "greetings", "there", "so", "okay", "ok", "um",
                                     "uh", "well", "and", "oh"]
-        // "Good" opens "good morning" and also "good to see you": keep the whole utterance to try as well.
         let wholeWords = words
         while let f = words.first, openers.contains(f) { words.removeFirst() }
         let trailing: Set<String> = ["today", "sir", "maam", "ma'am", "man", "then", "please",
@@ -434,17 +440,14 @@ class PromptBuilder {
         let t = q.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
             .trimmingCharacters(in: CharacterSet(charactersIn: ".!?,"))
         let words = t.split(separator: " ").map(String.init).filter { !$0.isEmpty }
-
         let interviewKeywords = ["experience","role","job","work","project","team",
             "skill","salary","company","yourself","background","strength","weakness",
             "why","how do you","tell me","describe","explain","what is","what are",
             "can you","have you","do you","would you","technology","language","framework",
             "start date","visa","relocat","introduce","education","degree","hire",
             "interest","available","notice","relocate"]
-
         let hasInterviewKeyword = interviewKeywords.contains { t.contains($0) }
         if !hasInterviewKeyword && words.count <= 4 { return true }
-
         let fillers = ["or really","oh really","really","oh ok","oh okay","ok ok",
             "haha","lol","wow","hmm","uh huh","i see","oh i see","got it",
             "sure sure","alright","ok cool","cool cool","that's funny",
@@ -458,41 +461,31 @@ class PromptBuilder {
     }
 
     func getOffTopicResponse() -> String { "Sorry, could you say that again?" }
-    // ROTATED, not fixed. One hard-coded sentence each meant every "how are you" in every
-    // interview produced the same words — which is exactly what a canned answer sounds like to
-    // the person listening, and the owner heard it come back identically every time.
-    private var greetingIndex = 0
-    private var smallTalkIndex = 0
-    func getGreetingResponse() -> String {
-        let options = [
-            "Hey, great to be here, really looking forward to this conversation!",
-            "Hi! Thanks for making the time, glad to be here.",
-            "Hello! Good to meet you, looking forward to it.",
-        ]
-        defer { greetingIndex += 1 }
-        return options[greetingIndex % options.count]
+
+    // Round 25 (Windows 2026-11-30): one line answered every greeting ("Hey, great to be here, really looking forward to this
+    // conversation!") and one every pleasantry ("Doing really well, thanks! Excited to be here"), so "Nice to meet you." was
+    // answered "Doing really well". These are the first words of every interview, read aloud: each now fits what was said, calmly.
+    func getGreetingResponse(_ greeting: String = "") -> String {
+        if let time = greeting.lowercased().rxMatch(#"\bgood (morning|afternoon|evening)\b"#) {
+            return "Good \(time.g(1)), thank you for having me."
+        }
+        return "Hi, thank you for having me."
     }
-    func getSmallTalkResponse() -> String {
-        let options = [
-            "Doing really well, thanks! Excited to be here and learn more about the role.",
-            "I'm good, thanks for asking. Looking forward to the conversation.",
-            "Doing great, thank you. Glad we could set this up.",
-            "All good here, thanks! Ready when you are.",
-        ]
-        defer { smallTalkIndex += 1 }
-        return options[smallTalkIndex % options.count]
+
+    func getSmallTalkResponse(_ said: String = "") -> String {
+        let t = said.lowercased().replacingOccurrences(of: "\u{2019}", with: "'")
+        if t.rxHas(#"\b(?:nice|pleasure|good|great) to meet\b"#) { return "Nice to meet you too." }
+        if t.rxHas(#"\b(?:good|nice|great) to see you\b"#) { return "Good to see you too." }
+        if t.rxHas(#"\bthanks? (?:you )?for (?:coming|joining|having)"#) { return "Thank you for having me." }
+        if t.rxHas(#"\bhope you(?:'re| are) doing well\b"#) { return "I am, thank you. I hope you are too." }
+        if t.rxHas(#"\bhow (?:is|was|'s) your (?:day|evening|night|morning|week)\b"#) { return "It's been good, thank you. How about yours?" }
+        return "I'm doing well, thank you. How are you?"
     }
 
     // MARK: - Closing turns
     //
-    // Ported from Windows PromptBuilder (f0ea569 "Stop asking new questions every time the
-    // interviewer says 'anything else?'", and d3a0606 / fbca2c6 after an external review).
-    // Same phrases, same order, same test sentences — see tools/regression.
-    //
-    // The first "do you have any questions for me?" still goes to the model, which asks ONE
-    // relevant question. Only repeats and the final sign-off are answered here: a candidate
-    // who keeps asking new questions every time the interviewer says "anything else?" is the
-    // clearest sign that something is answering for them.
+    // Ported from Windows PromptBuilder. The first "do you have any questions for me?" still goes to the model, which asks ONE
+    // relevant question. Only repeats and the final sign-off are answered here.
 
     private static func normalizedTurn(_ s: String) -> String {
         s.replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression)
@@ -500,51 +493,34 @@ class PromptBuilder {
             .lowercased()
     }
 
-    /// Words that begin a genuine question or task. When one appears AFTER a closing phrase,
-    /// the turn did not end there. Judged on the words after the phrase, never on sentence
-    /// punctuation, which speech recognition often drops: "does that answer your question so
-    /// how would you test this service" arrives with no punctuation at all.
+    /// Words that begin a genuine question or task. When one appears AFTER a closing phrase, the turn did not end there.
     private static let requestCue =
         #"\b(how|what|why|when|where|which|who|can you|could you|would you|will you|tell me|tell us|walk me|walk us|explain|describe|design|write|implement|build|create|solve|show me|let's|let us)\b"#
 
     private static func requestFollows(_ t: String, after end: Int) -> Bool {
-        guard end >= 0, end < t.count else { return false }
-        let from = t.index(t.startIndex, offsetBy: end)
-        return t.range(of: requestCue, options: .regularExpression, range: from..<t.endIndex) != nil
+        guard end >= 0, end < t.utf16Length else { return false }
+        return t.rxHas(requestCue, from: end)
     }
 
-    /// Character offset where the LAST occurrence of any phrase ends, or -1.
+    /// UTF-16 offset where the LAST occurrence of any phrase ends, or -1.
     private static func lastEnd(ofPhrases phrases: [String], in t: String) -> Int {
+        let ns = t as NSString
         var end = -1
         for p in phrases {
-            if let r = t.range(of: p, options: .backwards) {
-                end = max(end, t.distance(from: t.startIndex, to: r.upperBound))
-            }
+            let r = ns.range(of: p, options: .backwards)
+            if r.location != NSNotFound { end = max(end, r.location + r.length) }
         }
         return end
     }
 
-    /// Character offset where the last match of a pattern ends, or -1.
+    /// UTF-16 offset where the last match of a pattern ends, or -1.
     private static func lastEnd(ofPattern pattern: String, in t: String) -> Int {
-        var end = -1
-        var from = t.startIndex
-        while from < t.endIndex,
-              let r = t.range(of: pattern, options: .regularExpression, range: from..<t.endIndex) {
-            end = max(end, t.distance(from: t.startIndex, to: r.upperBound))
-            from = r.isEmpty ? t.index(after: r.lowerBound) : r.upperBound
-        }
-        return end
+        t.rxMatches(pattern).map { $0.end }.max() ?? -1
     }
 
-    /// "Is there another angle on the role, the tech, or the team that you'd like me to focus
-    /// on?" is a repeat invitation; "What other angle would you take to reduce the latency?" is
-    /// a technical question. The first is about the role or team and asks what to focus on.
     private static let anotherAngleOnRole =
         #"\banother angle\b[^?.!]{0,60}\b(role|team|company|position|job|tech|product)\b[^?.!]{0,60}\b(focus on|like to know|want to know|like me to cover)\b"#
 
-    /// The general forms. The exact-phrase list below caught 7 of 20 ordinary wordings on
-    /// Windows. Not "any questions on the approach before you start coding?": that is about a
-    /// task, and a wrap-up reply to it ends the exercise.
     private static let invitationPattern =
         #"\bany (?:other |more |further |final |last |additional |follow[- ]?up )?questions?\b(?![^?.!]*\b(?:approach|problem|task|exercise|code|coding|design|requirements?|solution|assignment|start|begin)\b)"#
         + #"|\bany (?:other )?thing (?:else )?(?:you|u) (?:want|like|would like|wanna) to (?:ask|know)\b"#
@@ -565,8 +541,6 @@ class PromptBuilder {
         "anything else you'd like to ask", "anything else you would like to ask",
         "what questions do you have", "what else would you like to know",
         "what else do you want to know", "what else do you want to ask",
-        // Not "what other angle" or "would you like me to focus on": those are ordinary
-        // technical questions and were answered with a fixed sign-off on Windows.
         "is that the level of detail", "did that answer your question",
         "does that answer your question", "did that cover your question",
         "does that cover your question", "do you want me to go deeper",
@@ -575,11 +549,8 @@ class PromptBuilder {
     ]
 
     /// The answer ends on its last point. Owner, 2026-10-06 (Windows): "it is asking a reverse question".
-    /// AnswerClosers is the net under this rule, because a prompt is a request and the model sometimes ignores it.
     static let stopOnLastPointRule = "Stop on your last point. Never end an answer with a question to the interviewer or an offer to say more, such as \"let me know if you want more detail\", \"would you like me to go deeper\", \"does that make sense\" or \"what does your team use\". The only time you ask anything is when the interviewer invites your questions."
 
-    /// The interviewer has handed the conversation to the candidate for questions, or is
-    /// checking that an earlier candidate question was answered — and nothing new follows.
     static func isCandidateQuestionInvitation(_ question: String) -> Bool {
         let t = normalizedTurn(question)
         guard !t.isEmpty else { return false }
@@ -589,49 +560,59 @@ class PromptBuilder {
         return end >= 0 && !requestFollows(t, after: end)
     }
 
-    /// A real sign-off. Thanking someone for their time is how interviews START as often as
-    /// how they end — "Thank you for taking the time... Can you start by telling me about
-    /// yourself?" carries on — so a thank-you counts only when nothing follows it.
-    static func isInterviewEndStatement(_ question: String) -> Bool {
-        let t = normalizedTurn(question)
-        guard !t.isEmpty else { return false }
+    /// "That's all from my side.", "Nothing more from my side.", "Those were all my questions." (Windows round 23).
+    private static let mySideDone =
+        #"\b(?:(?:that'?s|thats|that is) all(?: (?:from|on) my (?:side|end))?|(?:that'?s|thats|that is) it (?:from|on) my (?:side|end)|nothing (?:more|else) from my (?:side|end)|(?:those|these) (?:were|are) all (?:my|the) questions|that'?s all i (?:had|have)|we(?:'re| are) done for (?:today|now))\b"#
 
-        // Strong closings end the interview unless a question follows them: "We'll be in
-        // touch with next steps, but first can you explain your testing approach?" is not one.
+    /// A real sign-off. Thanking someone for their time is how interviews START as often as how they end, so a
+    /// thank-you counts only when nothing follows it.
+    static func isInterviewEndStatement(_ question: String) -> Bool {
+        let t = normalizedTurn(question).replacingOccurrences(of: "\u{2019}", with: "'")
+        guard !t.isEmpty else { return false }
+        let ns = t as NSString
+
         let strong = ["we'll be in touch", "we will be in touch", "we'll follow up",
                       "we will follow up", "that concludes the interview",
+                      "get back to you", "let you know", "hear from us",   // "We will get back to you soon." (Windows round 30)
                       "this concludes the interview", "that wraps up the interview",
                       "this wraps up the interview"]
         let strongEnd = lastEnd(ofPhrases: strong, in: t)
-        if strongEnd >= 0, !requestFollows(t, after: strongEnd) {
-            let after = t.index(t.startIndex, offsetBy: strongEnd)
-            if !t[after...].contains("?") { return true }
+        if strongEnd >= 0, !requestFollows(t, after: strongEnd),
+           ns.range(of: "?", options: [], range: NSRange(location: strongEnd, length: ns.length - strongEnd)).location == NSNotFound {
+            return true
         }
 
-        // Judged from the LAST thank-you onward, so a recap of earlier questions before the
-        // thank-you still reads as a goodbye.
-        var thanksAt = -1
-        for word in ["thank you", "thanks"] {
-            if let r = t.range(of: word, options: .backwards) {
-                thanksAt = max(thanksAt, t.distance(from: t.startIndex, to: r.lowerBound))
-            }
+        // Windows round 23: these went to the model as general questions and came back empty 2 times in 6. A bare "that's it"
+        // is a confirmation ("Yes, that's it, exactly"), so it counts only with "from my side/end".
+        if let done = t.rxMatch(mySideDone) {
+            let after = ns.substring(from: done.end)
+            let said = ns.substring(with: NSRange(location: done.start, length: done.end - done.start))
+            // A bare "that's all" is a sign-off only at the end of the turn ("That's all good. Give me an example of a conflict"
+            // was answered with the goodbye mid-interview; review 2026-12-02). With "from my side" it may be followed by thanks.
+            let bare = !said.contains(" my ") && !said.contains("questions") && !said.contains("i had") && !said.contains("i have")
+                && !said.contains("done for")
+            let leftover = after.rxReplace(#"\b(?:i had|i have|that i had|i wanted to ask|i wanted to know|i needed|for me|from (?:our|my) (?:side|end)|thank you|thanks|so much|very much|for (?:your|the) time|for today|for now|sir|madam|ma'am|guys|everyone|okay|ok)\b"#, "")
+                .trimmingCharacters(in: CharacterSet.alphanumerics.inverted)
+            // Whole words, so "know" is not "now" (review 2026-12-02).
+            let movesOn = after.contains("?") || after.rxHas(#"\b(?:now|next|move on|let'?s|coding|tell me|give me|share|talk about|walk me|can you|could you|so(?! much)|but)\b"#)
+            if !(bare && !leftover.isEmpty) && !movesOn && !requestFollows(t, after: done.end) { return true }
         }
+
+        let thanksAt = max(ns.range(of: "thank you", options: .backwards).location == NSNotFound ? -1 : ns.range(of: "thank you", options: .backwards).location,
+                           ns.range(of: "thanks", options: .backwards).location == NSNotFound ? -1 : ns.range(of: "thanks", options: .backwards).location)
         guard thanksAt >= 0 else { return false }
-        let tail = String(t[t.index(t.startIndex, offsetBy: thanksAt)...])
+        let tail = ns.substring(from: thanksAt)
         let signOff = ["taking the time", "for your time", "speaking with me", "speaking with us",
                        "meeting with me", "meeting with us", "joining us today",
                        "talking with me", "talking with us"]
         guard signOff.contains(where: { tail.contains($0) }) else { return false }
-        if tail.contains("?") || tail.range(of: requestCue, options: .regularExpression) != nil { return false }
+        if tail.contains("?") || tail.rxHas(requestCue) { return false }
         let carriesOn = ["start", "begin", "move on", "next question", "next round",
                          "next one", "now ", "go ahead", "welcome", "introduce",
                          "background", "coding", "anything", "any final", "thoughts"]
         return !carriesOn.contains(where: { tail.contains($0) })
     }
 
-    /// Short follow-ups that only mean "any more questions?" once the candidate has already
-    /// been invited to ask. Earlier in an interview "Anything else?" asks for more on the last
-    /// answer, so these are never matched on their own.
     private static let candidateQuestionFollowUp =
         #"^(?:(?:ok|okay|sure|great|cool|alright|all right|perfect|good|yeah|yes|so|and|right|got it)[,.!]?\s+)*"#
         + #"(?:anything else|anything more|something else|is that all|is there anything else"#
@@ -640,7 +621,7 @@ class PromptBuilder {
         + #"(?:\s+(?:for you|you want to know|you'd like to know|at all|then))?\s*[?.!]*\s*$"#
 
     static func isCandidateQuestionFollowUp(_ question: String) -> Bool {
-        normalizedTurn(question).range(of: candidateQuestionFollowUp, options: .regularExpression) != nil
+        normalizedTurn(question).rxHas(candidateQuestionFollowUp)
     }
 
     private var priorCandidateQuestionInvitations: Int {
@@ -651,16 +632,13 @@ class PromptBuilder {
         history.filter { Self.isCandidateQuestionInvitation($0.q) || Self.isCandidateQuestionFollowUp($0.q) }.count
     }
 
-    /// A short, human reply to a repeat invitation or a sign-off, or nil when the turn should
-    /// go to the model. Varied so the same sentence is never said twice in a row, and never a
-    /// new question.
+    /// A short, human reply to a repeat invitation or a sign-off, or nil when the turn should go to the model.
     func closingResponse(to question: String) -> String? {
         let followUp = priorCandidateQuestionInvitations > 0 && Self.isCandidateQuestionFollowUp(question)
         if Self.isCandidateQuestionInvitation(question) || followUp {
             guard priorCandidateQuestionInvitations > 0 else { return nil }
-            let checkingItHelped = question.lowercased().range(
-                of: #"\b(help|helpful|clear|make sense|answer your question|cover your question|level of detail|go deeper|more detail)\b"#,
-                options: .regularExpression) != nil
+            let checkingItHelped = question.lowercased().rxHas(
+                #"\b(help|helpful|clear|make sense|answer your question|cover your question|level of detail|go deeper|more detail)\b"#)
             let prior = priorClosingTurns
             if checkingItHelped {
                 return prior <= 1
@@ -677,162 +655,721 @@ class PromptBuilder {
         return "Thank you for your time. I enjoyed learning more about the role and the team."
     }
 
+    // MARK: - Spoken lead-ins and stutters (Windows DropSpokenLeadIn, overnight rounds 2 and 31)
+
+    /// What may follow a lead-in word without a pause: the question itself, or another lead-in.
+    private static let leadInFollower =
+        #"(?:what|what's|whats|how|why|when|where|who|whom|which|whose|is|are|was|were|do|does|did|can|could|would|will|should|"# +
+        #"have|has|tell|explain|describe|define|compare|walk|give|share|write|implement|code|solve|design|build|create|list|name|"# +
+        #"talk|let's|lets|let|i'd|i|you|your|we|please|in|on|for|from|about|if|so|now|okay|ok|alright|all|well|right|yeah|yes|yep|"# +
+        #"basically|actually|sure|perfect|great|thank|thanks|next|moving|my|the|here|quick|hmm|hm|um|uh|and|but|also|then)"#
+
+    private static let leadInPattern =
+        #"^(?:thank you (?:so much |very much )?for (?:that|sharing that|explaining that|your answer|the answer)|"# +
+        #"thanks (?:so much |a lot )?for (?:that|sharing that|explaining that|your answer|the answer)|"# +
+        #"so|now|okay|ok|alright|all right|um|uh|hmm|hm|well|right|yeah|yes(?![\s,]+or\b)|yep|basically|actually|i mean|"# +
+        #"sure|perfect|great|thank you(?! (?:so much |very much )?for\b)|thanks(?! (?:so much |a lot )?for\b)|next question is|next question|the next one is|next one is|next one|"# +
+        #"moving on|my next question is|the next question is|my first question is|my question is|the question is|"# +
+        #"here'?s my question|here is my question|let me ask you this|let me ask you|i want to ask you|"# +
+        #"i have a question|quick question)"# +
+        #"(?:\s*[,.:!?]+\s*|\s+(?="# + leadInFollower + #"\b)|\s*$)"#
+
+    /// "So what is Java?", "Next one is, what is a deadlock?", "Let me ask you this: what is CAP theorem?", "What's what's the
+    /// time complexity": the lead-in, hesitation sounds and a word said twice go, so the rules below see the question itself.
+    /// A lead-in word goes only with a pause after it or straight before another lead-in or the question ("Right join versus
+    /// left join" keeps its "Right"). Joining words ("and", "also", "but") stay: continuation merging reads them.
+    static func dropSpokenLeadIn(_ question: String) -> String {
+        let q = question
+        var stripped = q.rxReplace(#"(?<![\p{L}'-])(?:uh|um|uhm|erm)(?![\p{L}'-])[,]?\s*"#, "", .caseInsensitive)
+        stripped = stripped.rxReplace(#"\b([\p{L}']+)(?:[\s,]+\1\b)+"#, "$1", .caseInsensitive)
+        stripped = stripped.rxReplace(#"\s+([,.?!])"#, "$1").trimmedWS
+        var prev: String
+        repeat {
+            prev = stripped
+            stripped = stripped.rxReplace(leadInPattern, "", .caseInsensitive).trimmedWS
+            // "Next," and "Like," only with their comma: "Next week, can you start?" keeps its "Next".
+            stripped = stripped.rxReplace(#"^(?:next|like)[,:]\s*"#, "", .caseInsensitive).trimmedWS
+        } while stripped != prev && !stripped.isEmpty
+        if stripped.rxWordCount < 2 { stripped = q }
+        // A stray "I" from the room in front of a capitalised question word: "I Why do you want to work here?".
+        stripped = stripped.rxReplace(#"^I[\s,.]+(?=(?:What|Why|How|When|Where|Who|Which|Can|Could|Would|Do|Does|Did|Is|Are|Have|Tell|Describe|Explain|Walk)\b)"#, "")
+        stripped = stripped.rxReplace(#"^what'?s\b"#, "What is", .caseInsensitive)
+        return stripped.isEmpty ? q : stripped.capitalizedFirst
+    }
+
+    /// "So", "Now", "Okay so", "Next question": how interviewers start a question, never the question itself.
+    static func stripLeadingDiscourse(_ text: String) -> String {
+        var t = text.trimmedWS
+        var prev: String
+        repeat {
+            prev = t
+            t = t.rxReplace(#"^(?:so|now|and|okay|ok|alright|all right|um|uh|well|then|right|next question|next one|moving on|my next question is|the next question is|let me ask you|i want to ask you)\b[\s,.:]*"#, "", .caseInsensitive).trimmedWS
+        } while t != prev && !t.isEmpty
+        return t
+    }
+
+    /// What an interviewer says after hearing an answer and before the next question: "Got it.", "Great, thanks for that."
+    static func isAcknowledgement(_ segment: String) -> Bool {
+        var t = segment.lowercased().rxReplace(#"[^\p{L}\p{N}' ]+"#, " ")
+        t = t.rxReplace(#"\s+"#, " ").trimmedWS
+        guard !t.isEmpty else { return false }
+        return t.rxHas(#"^(?:(?:ok(?:ay)?|alright|all right|great|perfect|awesome|cool|nice|good|very good|excellent|wonderful|sure|right|got it|understood|interesting|fair enough|i see|sounds good|that sounds good|makes sense|that makes sense|thanks|thank you|thanks so much|thank you so much|wow|yeah|yes|mm hmm|uh huh|hmm|(?:that's|that is) (?:great|good|helpful|really helpful|very helpful|really good|interesting|really interesting|fair|perfect|awesome|clear)|(?:that was|that's been) (?:great|helpful|really helpful|very helpful|a great answer|a good answer))(?: for (?:that|sharing(?: that)?|explaining(?: that)?|the answer|your answer))?(?: |$))+$"#)
+    }
+
     // MARK: - Question Classification
 
     func classifyQuestion(_ q: String) -> (type: QuestionType, isDrillDown: Bool) {
         return (detectType(q), isDrillDown(q))
     }
 
-    static func isCodingRequest(_ question: String) -> Bool {
-        let text = question.replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression)
-            .trimmingCharacters(in: .whitespaces).lowercased()
-        guard !text.isEmpty else { return false }
-        let patterns = [
-            #"\b(write|show|provide|create|build|implement|develop|generate|code|program|solve)\b.{0,80}\b(code|program|function|method|class|algorithm|solution|snippet|application|api|query|sql)\b"#,
-            #"\b(code|program)\s+(this|that|it|me|for me|a|an|the)\b"#,
-            #"\bimplement\s+(a|an|the)?\s*[a-z0-9+#. -]{2,60}$"#,
-            // Tasks named rather than commanded: "for this next exercise I want a function
-            // that...", "the next exercise is a SQL query returning..."
-            #"\b(i want|i'd like|i would like|please|next exercise|next task|next problem|coding exercise|coding problem|exercise is|task is|problem is)\b.{0,80}\b(function|method|class|algorithm|query|sql|api|endpoint|program|script|code)\b"#,
-        ]
-        return patterns.contains { text.range(of: $0, options: .regularExpression) != nil }
-    }
-
-    /// The thing a definition question asks about: "What is a REST API?" gives "REST API".
-    /// Empty when there is nothing usable, including "What is Kafka and how have you used
-    /// it?" and "What is the difference between X and Y?", which are not "What is X?".
-    static func definitionTerm(_ question: String) -> String {
-        guard let re = try? NSRegularExpression(
-                pattern: #"(?:^|[?.!]\s*)(?:what is|what are|define)\s+(?:an?\s+|the\s+)?(.+?)(?:[?!]|\.(?=\s|$)|$)"#,
-                options: [.caseInsensitive]),
-              let m = re.firstMatch(in: question, range: NSRange(question.startIndex..., in: question)),
-              let r = Range(m.range(at: 1), in: question) else { return "" }
-        let raw = String(question[r])
-        if raw.range(of: #"\b(and|or|how|why|where|when|which|that|you|your|between|versus|vs|differ|difference|differences|compared|pros|cons|advantages?|disadvantages?)\b|,"#,
-                     options: [.regularExpression, .caseInsensitive]) != nil { return "" }
-        let term = raw.trimmingCharacters(in: .whitespaces)
-            .replacingOccurrences(of: #"\s+(?:exactly|actually|again|then|really|about)$"#, with: "",
-                                  options: [.regularExpression, .caseInsensitive])
-        return term.count > 60 ? String(term.prefix(60)).trimmingCharacters(in: .whitespaces) : term
-    }
-
-    private static let termFillerWords: Set<String> =
-        ["a", "an", "the", "of", "in", "on", "for", "to", "and", "or", "with", "is", "are", "vs", "versus"]
-
-    private static func hasFacts(_ resumeFacts: String) -> Bool {
-        let f = resumeFacts.trimmingCharacters(in: .whitespacesAndNewlines)
-        return !f.isEmpty && f != "[NO RESUME]" && f != "No resume provided."
-    }
-
-    /// True when every meaningful word of the term appears in the candidate's facts, so the
-    /// answer may say where it sits in their work. One- and two-letter words ("Go", "C", "R")
-    /// must match with a capital, or "go" in ordinary resume prose would count as Go.
-    static func factsMention(_ resumeFacts: String, _ term: String) -> Bool {
-        guard hasFacts(resumeFacts), !term.trimmingCharacters(in: .whitespaces).isEmpty else { return false }
-        let words = term.split(whereSeparator: { $0.isWhitespace })
-            .map { $0.trimmingCharacters(in: CharacterSet(charactersIn: ",;:\"'")) }
-            .filter { !$0.isEmpty && !termFillerWords.contains($0.lowercased()) }
-        guard !words.isEmpty, words.count <= 3 else { return false }
-        for word in words {
-            let stem = word.count > 3 && word.lowercased().hasSuffix("s") ? String(word.dropLast()) : word
-            let short = stem.count <= 2
-            let body = short
-                ? NSRegularExpression.escapedPattern(for: stem.prefix(1).uppercased()) + NSRegularExpression.escapedPattern(for: String(stem.dropFirst()))
-                : NSRegularExpression.escapedPattern(for: stem)
-            let pattern = "(?<![A-Za-z0-9])" + body + "(?:e?s)?(?![A-Za-z0-9])"
-            let opts: String.CompareOptions = short ? [.regularExpression] : [.regularExpression, .caseInsensitive]
-            if resumeFacts.range(of: pattern, options: opts) == nil { return false }
-        }
-        return true
-    }
-
-    /// The format line for "What is X?", chosen in code by whether X is in the candidate's
-    /// facts, because only then may the answer say they use it. Told to check the resume
-    /// itself, the model still said "Rust's the language I use" for a candidate without it.
-    /// Wording copied from Windows, where it was measured against the live model: change it
-    /// by testing, not by feel.
-    static func definitionReminder(term: String, resumeFacts: String) -> String {
-        let t = term.trimmingCharacters(in: .whitespaces).isEmpty ? "it" : term
-        let opening =
-            "Begin the answer with the words \"\(t) is\" written out in full, starting with a capital letter and with A, An or The in front when English needs it, as in A hash map is. Never write \"\(t)'s\". " +
-            "4 or 5 spoken sentences, about 30-40 seconds, with real substance, the way an experienced engineer answers in an interview. " +
-            "Cover what it is in plain words, how it actually works underneath with the real mechanism names, and why it matters in real work. " +
-            "Sound like a person talking, not an encyclopedia: no filler such as basically, pretty smooth or super, no phrases such as general-purpose, " +
-            "is known for or the big advantage is, and never a bare lets you sentence standing in for the explanation. "
-        let more =
-            "The MORE TO SAY lines are what an experienced engineer would add if pushed: a deeper mechanism, a gotcha, a trade-off, " +
-            "or when you'd pick something else. Never claim a tool, project or incident that is not in the verified facts."
-        if factsMention(resumeFacts, term) {
-            return opening +
-                "\(t) is in the verified facts, so the first or second sentence says where it sits in your work, " +
-                "without inventing a project or detail that is not in the facts. " +
-                "Shape only, never reuse its words: Kafka is a distributed event streaming platform, and at work it's what carries events between our services. " +
-                "Producers write to topics, each topic is split into partitions, and every partition is an append-only log that consumers read at their own pace by offset. " +
-                "That's what makes it durable, because a consumer that falls over just picks up from its last offset. " +
-                "And partitions are how it scales, since consumers in a group split them between them. " +
-                more
-        }
-        let facts = hasFacts(resumeFacts)
-        return opening +
-            "\(t) is NOT in the verified facts, so never say you use it, have used it, or work with it. " +
-            (facts
-                ? "End with one honest sentence connecting it to what the verified facts show you do work with, for example your main language or tools, " +
-                  "and how the idea carries over. Never imply you have used the term itself. "
-                : "") +
-            "Shape only, never reuse its words: Rust is a systems language built so the compiler catches memory bugs before the code ever runs. " +
-            "It does that with ownership, where every value has exactly one owner, and borrowing rules the compiler checks for you. " +
-            "So you get C-level speed with no garbage collector, and whole classes of crashes and data races just can't compile. " +
-            (facts
-                ? "Most of my own work is in Python, so I lean on the runtime for memory, but that trade-off between safety and control is the same one. "
-                : "The price is a steeper learning curve, you spend real time early on fighting the borrow checker. ") +
-            more
-    }
-
     static func isWorkAuthorizationQuestion(_ q: String) -> Bool {
-        q.range(of: #"\b(stem opt|opt|cpt|ead|h-?1-?b|h 1 b|cap[- ]gap|cap extension|green card|i-?20|i-?983|sponsor(?:ship)?|visa|work authori[sz]ation|authori[sz]ed to work)\b"#,
-                options: [.regularExpression, .caseInsensitive]) != nil
+        q.rxHas(#"\b(stem opt|opt|cpt|ead|h-?1-?b|h 1 b|cap[- ]gap|cap extension|green card|i-?20|i-?983|sponsor(?:ship)?|visa|work authori[sz]ation|authori[sz]ed to work)\b"#, .caseInsensitive)
     }
 
-    private func detectType(_ q: String) -> QuestionType {
-        let t = q.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
-        let hasQuestionMark = t.contains("?")
-        let wordCount = t.split(whereSeparator: { !($0.isLetter || $0.isNumber || $0 == "'") }).count
+    /// "Do you have any other offers?", "Any offers in hand?", "Are you interviewing anywhere else?" (Windows round 41).
+    static func isOffersQuestion(_ question: String) -> Bool {
+        question.rxHas(#"\b(?:other|any|competing|multiple|more)\s+(?:job\s+)?offers?\b|\boffers?\s+in\s+hand\b|\bholding\s+(?:any\s+)?offers?\b|\binterviewing\s+(?:anywhere|elsewhere|with\s+(?:any\s+)?other|at\s+other)\b|\bother\s+interviews\b|\b(?:process|processes|interviews?|talks|conversations)\s+(?:with|at)\s+(?:any\s+)?other\s+(?:companies|firms|organi[sz]ations)\b|\b(?:exploring|considering|looking\s+at)\s+other\s+(?:opportunities|roles|offers|companies)\b|\bin\s+(?:final|last)\s+rounds?\s+(?:with|at|elsewhere)\b"#, .caseInsensitive)
+    }
 
-        // Closing turns win over the generic yes/no and follow-up rules. "Do you have
-        // any questions?" is otherwise a yes/no answer. (Repeat invitations and sign-offs
-        // are answered locally by closingResponse before a request is ever built.)
+    static func truncate(_ value: String, _ maxChars: Int) -> String {
+        value.utf16Length <= maxChars ? value : value.utf16Prefix(maxChars) + "\n[truncated]"
+    }
+
+    // MARK: - Screening answers decided in code (Windows rounds 9, 21, 22, 39, 41, 42)
+
+    /// What a "notice period" or "when can you start" answer may say. Decided here, not by the model: the old example "I can
+    /// give two weeks notice" was copied into 3 of 4 answers for a candidate who never said (Windows overnight round 9).
+    static func availabilityReminder(noticePeriod: String, canStart: String) -> String {
+        var known: [String] = []
+        let n = noticePeriod.trimmedWS.trimmingCharacters(in: CharacterSet(charactersIn: "."))
+        let s = canStart.trimmedWS.trimmingCharacters(in: CharacterSet(charactersIn: "."))
+        if !n.isEmpty { known.append(noticeSentence(n)) }
+        if !s.isEmpty { known.append(startSentence(s)) }
+        if !known.isEmpty {
+            let said = known.joined(separator: ", and ").capitalizedFirst + "."
+            return "1 short sentence spoken by the candidate, built on this: \"\(said)\" Smooth the wording so it sounds natural, but never change, round or add to what it says. Asked whether it can be shortened, negotiated or bought out, answer only from what it says; if it does not say, say you can check that with your current employer. Asked to start sooner than that allows (\"in 30 days\", \"next week\"), never refuse flatly: give it, then say you can check with your current employer whether it can be shortened."
+        }
+        return "1 short, natural sentence. The candidate has not said their notice period or start date, so never state one, not even a common one: say \"My notice period is [your notice period]\" and that you are happy to agree a start date."
+    }
+
+    /// What the candidate says about other offers (Windows round 41).
+    static func offersReminder(_ offers: String) -> String {
+        let given = offers.trimmedWS
+        let said: String
+        switch given.lowercased() {
+        case "no other offers": said = "I don't have any other offers right now"
+        case "have an offer in hand": said = "I do have an offer in hand"
+        case "in final rounds elsewhere": said = "I'm in final rounds with another company"
+        case "prefer not to say": said = "I'd rather keep my other conversations private for now"
+        case "", "not specified": said = ""
+        default: said = "About other offers, " + truncate(given.trimmingCharacters(in: CharacterSet(charactersIn: ".")), 60)
+        }
+        if !said.isEmpty {
+            return "1 short sentence spoken by the candidate, built on this: \"\(said).\" Smooth the wording so it sounds natural, but never change or add to what it says: never say whether there are other offers when it does not, and never name a company, a number of offers, a salary or a deadline."
+        }
+        return "1 short sentence. The candidate has not said whether they have other offers or interviews, so never claim either: start the sentence with \"[your other offers]\" exactly as written, brackets included, with no words before it (not \"I have\"), then say that you are keen on this role."
+    }
+
+    // The setup panel's own choices, each as the sentence a person says (Windows round 39).
+    private static func noticeSentence(_ notice: String) -> String {
+        switch notice.lowercased() {
+        case "serving notice": return "I am currently serving my notice period"
+        case "immediate joiner", "immediate", "immediately": return "I can join immediately"
+        case "notice period negotiable", "negotiable": return "my notice period is negotiable"
+        default: return "my notice period is " + truncate(notice, 40)
+        }
+    }
+
+    private static func startSentence(_ start: String) -> String {
+        let lower = start.lowercased()
+        if lower == "flexible" { return "my start date is flexible" }
+        if lower == "immediately" { return "I can start immediately" }
+        if lower.rxHas(#"^\d+\s+(?:days?|weeks?|months?)$"#) { return "I can start in " + start }
+        // The Mac setup panel says "In 1 week", "In 2 months".
+        if lower.rxHas(#"^in\s+\d+\s+(?:days?|weeks?|months?)$"#) { return "I can start " + lower }
+        return "I can start " + truncate(start, 40)
+    }
+
+    /// The weakness answer, with the kind chosen here from the candidate's own facts (Windows 2026-11-29 and 11-30): an
+    /// example in the prompt is copied, so the model gets one kind only, the same for one person every time.
+    static func weaknessReminder(resumeFacts: String) -> String {
+        let basis = resumeFacts.utf16Length > 300 ? resumeFacts.utf16Prefix(300) : resumeFacts
+        let kind = weaknessKinds[stableIndex(basis, weaknessKinds.count)]
+        return "One short spoken paragraph, 60 to 90 words, said the way a person admits something real. The weakness to admit: \(kind). Name it in the first sentence, in plain words that fit this candidate's own work. Never perfectionism in any form (spending too long, double-checking, digging too deep, polishing, caring too much about detail or quality) and never working too hard: interviewers hear those as dodging the question. Say what it cost, in general terms, then the one habit you use now to keep it in check. Do not open with \"Honestly\" or \"I sometimes\". No invented events, timeframes, counts, feedback or results."
+    }
+
+    static let weaknessKinds = [
+        "a skill in this candidate's own field, next to their own work, that the verified facts show little of and that this role does not depend on; name the skill, and never programming or software unless the facts show the candidate writes software",
+        "raising a problem, or asking for help, later than they should",
+        "taking on more work than they can finish well, because they find it hard to say no",
+        "estimating how long their work will take; they tend to guess too low",
+        "leaving notes and documentation until the end, so others wait on them",
+        "a skill in this candidate's own field, next to their own work, that the verified facts show little of and that this role does not depend on; name the skill, and never programming or software unless the facts show the candidate writes software",
+    ]
+
+    /// The same number for the same text on every computer, Windows included (FNV-1a over UTF-16 units, as Windows).
+    static func stableIndex(_ text: String, _ count: Int) -> Int {
+        var h: UInt32 = 2166136261
+        for c in text.trimmingCharacters(in: .whitespacesAndNewlines).utf16 { h ^= UInt32(c); h = h &* 16777619 }
+        return Int(h % UInt32(max(1, count)))
+    }
+
+    /// A relocation answer from the candidate's own location preference (Windows rounds 22 and 42).
+    static func relocationReminder(_ workLocation: String) -> String {
+        if workLocation.trimmedWS.isEmpty {
+            return "1 short sentence. The candidate has not said whether they would relocate, so never say yes or no: start with \"[your relocation answer]\" exactly as written, brackets included, then say you are happy to discuss the details."
+        }
+        return "1 short sentence from the candidate's own location preference: \"\(truncate(workLocation.trimmedWS, 60))\". If the place asked about is in it, say yes. If it is not, never say yes: say what you are looking for and that you are open to discussing it for the right role."
+    }
+
+    /// What a work authorization or visa answer may say, decided here (Windows rounds 21 and 42).
+    static func workAuthorizationReminder(_ workAuth: String, resumeFacts: String) -> String {
+        let common = "Never explain immigration rules, timelines, grace periods or eligibility. Never mention a profile, facts or information you were given: this is spoken by the candidate about themselves."
+        if !workAuth.trimmedWS.isEmpty {
+            let said = workStatusSentence(workAuth.trimmedWS)
+            if !said.isEmpty {
+                return "1 short sentence spoken by the candidate, built on this: \"\(said).\" Smooth the wording so it sounds natural, but never change or add to what it says: never say whether they need sponsorship unless it does. " + common
+            }
+            return "1-2 short, plain sentences built on the candidate's own work status: \"\(truncate(workAuth.trimmedWS, 60))\". Say that and, only if it says so, whether they need sponsorship. Never change or add to it. " + common
+        }
+        if resumeFacts.rxHas(#"\b(?:stem opt|opt|cpt|h-?1b|h-?4|l-?1|f-?1|tn visa|ead|green card|permanent resident|citizen(?:ship)?|work permit|authori[sz]ed to work|sponsorship|visa)\b"#, .caseInsensitive) {
+            return "1-2 short, plain sentences. Say only the work status the verified facts state, and whether they need sponsorship only if the facts say so. " + common
+        }
+        return "1 short sentence. The candidate has not said their work status, so never name any visa, permit or status and never say whether they need sponsorship: say \"My work authorization is [your work status]\" and that you can share the details with HR. " + common
+    }
+
+    private static func workStatusSentence(_ choice: String) -> String {
+        switch choice.lowercased() {
+        case "us citizen": return "I'm a US citizen, so I don't need sponsorship"
+        case "green card": return "I have a green card, so I don't need sponsorship"
+        case "h1b": return "I'm on an H1B"
+        case "h4 ead": return "I have an H4 EAD"
+        case "opt": return "I'm on OPT"
+        case "cpt": return "I'm on CPT"
+        case "tn visa", "tn": return "I'm on a TN visa"
+        case "l2 ead": return "I have an L2 EAD"
+        case "authorized, no sponsorship needed", "no sponsorship needed": return "I'm authorized to work here and don't need sponsorship"
+        case "will need sponsorship": return "I will need sponsorship"
+        case "prefer not to answer": return "I'd prefer to share my work authorization details with HR"
+        default: return ""
+        }
+    }
+
+    // MARK: - Question shapes (Windows PromptBuilder, rounds 12 to 127)
+
+    private static let selfImprovement = #"\b(?:areas?|skills?|something|one thing|aspects?)\b.*\b(?:improv\w*|working on)\b"#
+    private static let aboutTheWork = #"\b(?:system|code|codebase|product|process|architecture|app|application|service|team|company|pipeline|design|project)\b"#
+
+    private static let storyRequest =
+        #"\b(?:describe|tell me about|talk about|share|walk me through) (?:a|an|one|the) (?:time|situation|occasion|instance|moment|"# +
+        #"(?:challenging|difficult|tough|hard|stressful|complex|failed) (?:project|situation|task|problem|bug|decision|time|period|"# +
+        #"hire|hiring|candidate|client|customer|deal|sale|account|case|negotiation|escalation|stakeholder|student|patient)|"# +
+        #"conflict|disagreement|failure|mistake|setback)\b|\bdescribe a time\b|"# +
+        #"\b(?:tell me about|describe|talk about|share) the (?:most |biggest |hardest |toughest )(?:\w+ )?(?:bug|problem|project|challenge|decision|mistake|issue)\b|"# +
+        #"\bgive (?:me |us )?an example (?:of|when|where)\b|"# +
+        #"\b(?:greatest|biggest|proudest|best) (?:achievement|accomplishment)\b|\bwhat are (?:you|u) (?:most )?proud of\b|"# +
+        #"\b(?:most difficult|hardest|toughest|biggest|most important) (?:decision|call|choice) (?:you|u) (?:have |'ve |ever )*(?:made|had to make|took|taken)\b|"# +
+        #"\b(?:project|work|thing|achievement|accomplishment|feature|system)s? (?:that )?(?:you are|you're|you were|u are) (?:most |really |particularly |very )?proud of\b|"# +
+        #"\b(?:what|which) (?:\w+ ){0,2}(?:project|work|thing|achievement|accomplishment|feature|system|moment)s? (?:are|r|were) (?:you|u) "# +
+        #"(?:most |really |particularly |very )?(?:proud|proudest) of\b|\bproudest (?:project|work|moment|achievement|accomplishment|day)\b"#
+
+    private static let pointsAtTheCode =
+        #"\b(?:it|that|this|them|the (?:code|solution|function|method|loop|array|list|string|query|input|approach)|o\(|complexity|space|recursive\w*|iterative\w*|duplicates?|sorted|negative|empty|edge cases?|python|java|javascript|typescript|c\+\+|go|sql|faster|quicker|in[- ]place|memory|error handling|tests?)\b|o\("#
+
+    private static let codeChangeRequest =
+        #"^(?:(?:so|and|okay|ok|now|alright|great|good|nice|right|cool)\W+)*(?!(?:do|did|does|are|is|have|has|were|was) (?:you|u)\b)"# +
+        #"(?:(?:can|could|would|will) (?:you|u) (?:(?:please|just|also|now|quickly) )*)?"# +
+        #"(?:(?:optimi[sz]e|improve|make|do|solve|write|rewrite|redo|implement|handle|add|change|modify|convert|refactor|reduce|speed up|fix|extend|update|use|try|return|support)\b|what if\b|how about (?:doing|using|without|in)\b)"#
+
+    private static let followUpLead = #"^(?:(?:and|so|okay|ok|right|alright|hmm|got it)[,\s]+)*"#
+
+    /// "start by telling me" is a request to tell (Windows round 54).
+    private static let gerundRequests: [String: String] = [
+        "telling": "tell", "walking": "walk", "explaining": "explain", "describing": "describe", "giving": "give",
+        "introducing": "introduce", "sharing": "share", "writing": "write", "talking": "talk", "coding": "code",
+        "implementing": "implement", "defining": "define", "comparing": "compare", "solving": "solve",
+    ]
+
+    /// "Why are you leaving your current job?", "Why are you looking for a change?", "Reason for leaving?" (Windows round 52).
+    static let leavingQuestion =
+        #"\bwhy (?:are|r) (?:you|u) (?:leaving|quitting|looking (?:for a (?:change|new (?:job|role))|to (?:leave|switch|change|move)))\b|"# +
+        #"\bwhy (?:do|did|would) (?:you|u) (?:want to )?(?:leave|switch|change|quit|resign|move)\b(?! (?:to|into) (?:this|our|us)\b)|"# +
+        #"\breasons? (?:for|behind) (?:leaving|the (?:job )?change|changing|switching|job change|the switch|resigning)\b|"# +
+        #"\bwhy (?:the|a|this) (?:job |career )?(?:change|switch)\b|\bwhy (?:are you )?(?:switching|changing) (?:jobs?|companies|roles?|organi[sz]ations?)\b"#
+
+    /// A short follow-up on the answer just given (Windows round 45), for Auto as well (round 46).
+    static func isShortFollowUp(_ text: String) -> Bool {
+        let t = text.lowercased().trimmedWS
+        return (t.rxHas(shortFollowUpAlone) || t.rxHas(shortFollowUpAbout)) && t.rxWordCount <= 9
+    }
+
+    private static let shortFollowUpAlone =
+        followUpLead + #"(?:why|why is that|why not|why so|how|how so|how exactly|how come|what else|anything else|pros and cons|which is better)\s*[?.!]*$"#
+
+    private static let shortFollowUpAbout =
+        followUpLead + #"(?:(?:any|an|one|another) example|for example|(?:can|could) you give (?:me |us )?(?:an |one |a quick )?example|"# +
+        #"give (?:me |us )?an example|(?:the |any |what are the |what's the |what is the )?(?:downsides?|drawbacks?|trade-?offs?|cons|"# +
+        #"disadvantages?|limitations?)|which one(?: would you (?:pick|choose|use|prefer|go with))?|"# +
+        #"when would(?:n't| not)? you (?:not )?use (?:it|that|them|this))\b[^?.!]{0,30}[?.!]*$"#
+
+    private static let walkThroughBackground =
+        #"\bwalk me through (?:yourself\b|(?:your|ur) (?:\w+ ){0,2}(?:resume|cv|background|experience|career|journey|profile|bio)\b(?! (?:with|in|on|using|of|at)\b))"#
+
+    private static let pastEventStory =
+        #"\bhow did (?:you|u) (?:handle|deal with|manage|resolve|fix|approach|respond to|react to|overcome|cope with|get through|tackle|navigate)\b"# +
+        #"[^?.]{0,40}\b(?:outage|incident|failure|conflict|disagreement|deadline|pressure|crisis|mistake|setback|escalation|challenge|"# +
+        #"criticism|complaint|difficult|tough|angry|unhappy|upset|production (?:issue|bug|problem))"#
+
+    private static let workHabitQuestion =
+        #"\bhow do (?:you|u) (?:handle|deal with|manage|approach|respond to|react to|work through|resolve|do|conduct|run|give|receive|go about|prepare for)\b"# +
+        #"[^?.]{0,30}\b(?:code reviews?|reviewing code|(?:pr|pull request) reviews?|on-?call|incidents?|outages?|"# +
+        #"production (?:issues?|incidents?|bugs?|failures?)|tight deadlines?|competing|multiple (?:tasks|projects|priorities|deadlines)|"# +
+        #"workload|(?:changing|unclear|vague) requirements|requirements? changes?|scope creep)\b"#
+
+    /// Words that mark a Hinglish question (Windows rounds 36, 91, 107, 118, 119).
+    static let hinglishMarker =
+        #"\b(?:kya|kia|hai|hain|mein|batao|bataiye|bataye|bolo|boliye|karo|kariye|kijiye|karein|likho|likhiye|aap|aapka|aapki|aapke|"# +
+        #"aapne|aapko|apne|apna|apni|apka|apki|apke|kyun|kyon|kyu|humare|hamare|sakte|kaise|kab|koi|kuch|samjhao|samjhaiye|"# +
+        #"kaunsa|konsa|kaunse|konse|liye|karte|kiya|aata|aati|"# +
+        #"kitna|kitne|kitni|laga|lage|lagi|usme|isme|hue|hua|"# +
+        #"kaunsi|konsi|karoge|karenge|"# +
+        #"chalega|padega|loge|sakoge)\b"#
+
+    static func isHinglish(_ text: String) -> Bool { text.rxHas(hinglishMarker, .caseInsensitive) }
+
+    private static let hinglishTell = #"(?:kuch\s+)?(?:batao|bataiye|bataye|batayein|batayiye|bolo|boliye|samjhao|samjhaiye|explain karo|share karo|share kijiye)"#
+    private static let hinglishIs = #"(?:hai|hain|he|hota hai|hoti hai|hote hain|hote hai|hota he)"#
+
+    private static func hinglishYour(_ x: String) -> String {
+        x.rxReplace(#"\b(?:aapka|aapki|aapke|apka|apki|apke|apna|apni|apne|tumhara|tumhari|tumhare)\b"#, "your")
+            .rxReplace(#"\bsabse (?:badi|bada|bade)\b"#, "biggest")
+            .rxReplace(#"\bsabse (?:mushkil|kathin|tough)\b"#, "hardest")
+            .rxReplace(#"\bsabse (?:acchi|achhi|accha|achha|acche|achhe)\b"#, "best").trimmedWS
+    }
+
+    /// "Java mein polymorphism" is polymorphism in Java; "Kafka ka use" is the use of Kafka.
+    private static func hinglishTopic(_ x0: String) -> String {
+        var x = hinglishYour(x0)
+        if let inLang = x.rxMatch(#"^(.+?)\s+(?:mein|me|main)\s+(.+)$"#) { x = inLang.g(2) + " in " + inLang.g(1) }
+        if let of = x.rxMatch(#"^(.+?)\s+(?:ka|ki|ke)\s+(.+)$"#) { x = "the " + of.g(2) + " of " + of.g(1) }
+        return x.trimmedWS
+    }
+
+    /// The English question a Hinglish one asks, for choosing the kind of answer only; what is sent to the model is untouched
+    /// (Windows round 36 onward). Text with no Hinglish word, or a shape not listed here, comes back unchanged.
+    static func hinglishForType(_ question: String) -> String {
+        let original = question
+        if original.trimmedWS.isEmpty || !isHinglish(original) { return original }
+        var s = original.trimmedWS.lowercased().rxReplace(#"[\s?.!]+$"#, "")
+        s = s.rxReplace(#"^(?:(?:acha|accha|achha|achchha|ok|okay|so|to|toh|chalo|haan|han|ji|hmm|ab|now|good|great|nice|perfect|right|fine|theek hai|thik hai|theek|thik|sahi hai|sahi|bahut badhiya|badhiya|bahut accha|next question|agla sawal|agla question)(?:\s+ji)?[,.!:;\s]+)+"#, "")
+        s = s.rxReplace(#"^(?:(?:ab|to|toh)\s+)?(?:ye|yeh)\s+(?:batao|bataiye)[,:\s]+(?=\S)"#, "")
+
+        if s.rxHas(#"\b(?:koi|kuch)\s+(?:questions?|sawal|sawaal|query|queries|doubts?)\b|\bkuch\s+(?:puchna|poochna|pochna)\b"#) {
+            return "Do you have any questions for us?"
+        }
+        if let diff = s.rxMatch(#"^(.+?)\s+(?:aur|and|or)\s+(.+?)\s+(?:mein|me|main|ka|ke|ki)\s+(?:kya\s+)?(?:difference|antar|fark|farak)\b"#) {
+            return "What is the difference between \(diff.g(1)) and \(diff.g(2))?"
+        }
+        if s.rxHas(#"\bkitna\s+(?:time|samay|waqt|der)\s+(?:laga|lagaa|lage|lagi)\b|\bkitne\s+(?:din|ghante|hours|days|mahine|months|weeks|hafte)\s+(?:lage|laga|lagi)\b"#) {
+            return "How long did it take?"
+        }
+        if s.rxHas(#"^(?:(?:aapki|aapke|apki|apke|your)\s+)?(?:team|group)\s+(?:mein|me|main)\s+kitne\s+(?:log|logon|members|engineers|people|bande|developers)\s+(?:the|thay|hain|hai|tha)$"#) {
+            return "How many people were in the team?"
+        }
+        if s.rxHas(#"^(?:(?:aapne|apne|tumne)\s+)?(?:(?:use|isse|ise|usko|isko|issue|problem|bug)\s+(?:ko\s+)?)?kaise\s+(?:fix|solve|resolve|theek|thik)\s+(?:kiya|kia|kare|kari|kiye)\b"#) {
+            return "How did you fix it?"
+        }
+        if let affected = s.rxMatch(#"^kitne\s+(?<x>[\w-]+(?:\s+[\w-]+)?)\s+(?:affect|affected|impact|impacted|prabhavit)\s+(?:hue|hua|huye|hui|the|tha)$"#) {
+            return "How many \(affected.g("x")) were affected?"
+        }
+        let who = #"(?<who>manager|boss|team lead|lead|client|customer|supervisor|director|stakeholders?)"#
+        if let whoSaid = s.rxMatch(#"^(?:(?:aapke|apke|your)\s+)?"# + who + #"\s+ne\s+kya\s+(?:bola|kaha|bole|kahe|boli|kahi)$"#) {
+            return "What did your \(whoSaid.g("who")) say?"
+        }
+        if let whoReacted = s.rxMatch(#"^(?:(?:aapke|apke|your)\s+)?"# + who + #"\s+(?:(?:ka|ki|ke)\s+(?:reaction|response)\s+kya\s+(?:tha|thi|raha)|ne\s+kaise\s+react\s+(?:kiya|kia))$"#) {
+            return "How did your \(whoReacted.g("who")) react?"
+        }
+        if s.rxHas(#"^(?:result|outcome|nateeja|natija)\s+kya\s+(?:tha|thi|raha|rahi|hua)$"#) { return "What was the result?" }
+        if s.rxHas(#"^(?:phir|fir|uske baad|us ke baad|iske baad)\s+kya\s+(?:hua|huaa)$"#) { return "What happened next?" }
+        if let impact = s.rxMatch(#"^(?<who>customers?|users?|clients?|business|team)\s+(?:pe|par|ko|par)\s+kya\s+(?:impact|asar|effect)\s+(?:hua|pada|tha|hui)$"#) {
+            return "What was the impact on the \(impact.g("who"))?"
+        }
+        if s.rxHas(#"\b(?:dobara|phir se|fir se|aage se)\b.*\b(?:na ho|nahi ho|naa ho)\b.*\bkya\s+(?:kiya|kia|kiye)$"#) {
+            return "How did you prevent it from happening again?"
+        }
+        if s.rxHas(#"\b(?:hamari|humari|hamare|humare|is|iss|our)\s+(?:company|organi[sz]ation|firm|kampani)\s+(?:ke|ki)\s+(?:baare|bare)\s+(?:mein|me|main)\s+(?:aap(?:ko)?\s+)?(?:kya|kitna)\s+(?:pata|jaante|jante|maloom|malum)"#) {
+            return "What do you know about our company?"
+        }
+        if let workIn = s.rxMatch(#"^(?:aap\s+|tum\s+)?(.+?)\s+(?:mein|me|main)\s+kaise\s+kaam\s+kar(?:te|ti)\s+(?:ho|hain|hai)\b"#) {
+            let x = workIn.g(1)
+            if x.rxHas(#"\b(?:pressure|stress|deadline|deadlines)\b"#) { return "How do you work under \(hinglishTopic(x))?" }
+            let topic = hinglishTopic(x)
+            let article = topic.rxHas(#"^(?:team|group|startup|small team|big team|large team|remote team|new team)$"#) ? "a " : ""
+            return "How do you work in \(article)\(topic)?"
+        }
+        if let practice = s.rxMatch(#"^(?:aap\s+|tum\s+)?(?:(?<where>production|prod|live)\s+(?:mein|me|main)\s+)?(?:(?:apni|apna|apne|aapki|aapka|aapke|tumhari|tumhara)\s+)?(?<x>[\w/-]+(?:\s+[\w/-]+){0,2}?)\s+kaise\s+(?<verb>deploy|test|monitor|version|release|build|debug|scale|secure|document|review|ship|maintain|log)\s+(?:karte|karti|karoge)\s+(?:ho|hain|hai)$"#) {
+            return "How do you \(practice.g("verb")) your \(practice.g("x"))\(practice.group("where") != nil ? " in production" : "")?"
+        }
+        if let handle = s.rxMatch(#"^(.+?)(?:\s+(?:ko|se))?\s+kaise\s+(handle|manage|deal|approach|tackle|resolve|prioriti[sz]e)\s+(?:karte|karti|karoge|karogi|karenge|kar lete|kar leti)\b"#) {
+            return "How do you \(handle.g(2) == "deal" ? "deal with" : handle.g(2)) \(hinglishTopic(handle.g(1)))?"
+        }
+        if let works = s.rxMatch(#"^(.+?)\s+kaise\s+(?:kaam\s+|work\s+)?(?:karta|karti|karte)\b"#) {
+            return "How does \(hinglishTopic(works.g(1))) work?"
+        }
+        if s.rxHas(#"^(?:apne|aapke|apke|aap|khud)\s+(?:baare|bare)\s+(?:mein|me|main)\s+"# + hinglishTell + "$") { return "Tell me about yourself." }
+        if s.rxHas(#"^(?:apna|apni|aapka|aapki)\s+(?:introduction|intro|parichay)\s+(?:do|dijiye|dein|deejiye|batao|bataiye)$"#) { return "Please give your introduction." }
+        if let about = s.rxMatch(#"^(.+?)\s+(?:ke|ki|ka)\s+(?:baare|bare)\s+(?:mein|me|main)\s+"# + hinglishTell + "$") {
+            return "Tell me about \(hinglishYour(about.g(1)).rxReplace(#"^(?:ek|koi)\s+"#, "a "))."
+        }
+        if let when = s.rxMatch(#"^(?:koi|ek)\s+(?:time|situation|example|waqt|baar)\s+(?:batao|bataiye|bataye|share karo)\s+jab\s+(.+)$"#) {
+            return "Tell me about a time when \(when.g(1))."
+        }
+        if let story = s.rxMatch(#"^(?:koi|ek)\s+(.+?)\s+(?:situation|example|instance|incident|time|experience|waqt)\s+(?:batao|bataiye|bataye|share karo|share kijiye|boliye)\b"#) {
+            return "Tell me about a time you faced a \(story.g(1)) situation."
+        }
+        if let explain = s.rxMatch(#"^(.+?)\s+(?:explain|describe|samjhao|samjhaiye)(?:\s+(?:karo|kariye|kijiye|kijie|karein|kar do|kar dijiye|karna))?$"#) {
+            return "Explain \(hinglishYour(explain.g(1)))."
+        }
+        if let write = s.rxMatch(#"^(.+?)\s+(?:likho|likhiye|likh do|likh ke dikhao|likh kar dikhao|likhkar dikhao|code karo|implement karo)$"#) {
+            return "Write " + write.g(1).rxReplace(#"\b(python|java|javascript|typescript|c\+\+|c#|sql|golang|go|kotlin|swift|ruby|rust|scala|php)\s+(?:mein|me|main)\b"#, "in $1") + "."
+        }
+        if s.rxHas(#"\bkab\s+(?:se\s+)?join\b|\bjoin\s+kab\b|\bjoining\s+kab\b"#) { return "When can you join?" }
+        if s.rxHas(#"\b(?:kyun|kyon|kyu)\s+(?:hire|select|choose)\b|\b(?:hire|select)\s+(?:kyun|kyon|kyu)\b"#) { return "Why should we hire you?" }
+        if s.rxHas(#"\b(?:kyun|kyon|kyu)\b"#) && s.rxHas(#"\b(?:chhod|chod|chhor)\w*|\b(?:change|switch|badal)\w*"#) { return "Why are you looking for a change?" }
+        if s.rxHas(#"\b(?:kyun|kyon|kyu)\b"#) && s.rxHas(#"\b(?:role|company|job|position|team|naukri|organi[sz]ation|profile)\b"#) { return "Why do you want this role?" }
+        if let moveTo = s.rxMatch(#"^(?:kya\s+)?(?:aap\s+|tum\s+)?(?<place>[a-z]+(?:\s+[a-z]+)?)\s+(?:shift|relocate|move)\s+(?:kar sakte|kar sakoge|kar loge|karoge|ho sakte|ho jaoge|ho sakoge)(?:\s+(?:ho|hain|hai))?$"#),
+           !(moveTo.g("place") + " shift").rxHas(workCondition), !moveTo.g("place").rxHas(#"^(?:night|day|rotational|general)$"#) {
+            return "Are you open to relocating to \(moveTo.g("place"))?"
+        }
+        if let condition = s.rxMatch(#"^(?:kya\s+)?(?:aap\s+|tum\s+)?(?<x>[\w/-]+(?:\s+[\w/-]+){0,2}?)(?:\s+(?:mein|me|main)\s+kaam)?\s+(?:kar sakte|kar sakoge|kar sakogi|kar loge|kar logi|karoge|karogi|kar paoge|kar lenge)(?:\s+(?:ho|hain|hai))?$"#),
+           condition.g("x").rxHas(workCondition) {
+            return "Are you okay with \(condition.g("x"))?"
+        }
+        if let mustDo = s.rxMatch(#"^(?<x>[\w/-]+(?:\s+[\w/-]+){0,2}?)\s+(?:rehna|karna|jaana|aana)\s+(?:padega|padta hai|hoga)[,\s]+(?:chalega|theek hai|thik hai|okay|ok)$"#),
+           mustDo.g("x").rxHas(workCondition) {
+            return "Are you okay with \(mustDo.g("x"))?"
+        }
+        if let choice = s.rxMatch(#"^(?<for>.+?)\s+ke\s+(?:liye|lie|liya)\s+(?:aap\s+|tum\s+)?(?:kaunsa|kaunsi|konsa|konsi|kaun sa|kaun si|kaunse|konse|kya)\s+(?:(?<what>[\w/.+#-]+(?:\s+[\w/.+#-]+)?)\s+)?use\s+(?:karoge|karogi|karenge|karna chahoge|karna chahenge|karna chahiye)$"#) {
+            if let what = choice.group("what") { return "Which \(what) would you use for \(hinglishYour(choice.g("for")))?" }
+            return "What would you use for \(hinglishYour(choice.g("for")))?"
+        }
+        if let best = s.rxMatch(#"^(?<for>.+?)\s+ke\s+(?:liye|lie|liya)\s+(?:kaunsa|kaunsi|konsa|konsi|kaun sa|kaun si|kaunse|konse)\s+(?<what>[\w/.+#-]+(?:\s+[\w/.+#-]+)?)\s+(?:best|sahi|accha|achha|better|theek)\s+(?:hai|hoga|rahega|hain)$"#) {
+            return "Which \(best.g("what")) is best for \(hinglishYour(best.g("for")))?"
+        }
+        if let ownTool = s.rxMatch(#"^(?:(?<for>.+?)\s+ke\s+(?:liye|lie|liya)\s+)?(?:aap\s+|tum\s+)?(?:kaunsa|kaun sa|konsa|kon sa|kaunse|konse|kaun se|kon se|kya)\s+(?:(?<what>[\w/.+#-]+(?:\s+[\w/.+#-]+)?)\s+)?use\s+(?:karte|karti|kar rahe|kar rahi)\s+(?:ho|hain|hai|the)$"#),
+           ownTool.group("for") != nil || ownTool.group("what") != nil {
+            let forWhat = ownTool.group("for").map { " for " + hinglishYour($0) } ?? ""
+            if let what = ownTool.group("what") { return "Which \(what) do you use\(forWhat)?" }
+            return "What do you use\(forWhat)?"
+        }
+        if let whereUsed = s.rxMatch(#"^(?:kya\s+)?(?:aapne|apne|tumne|aap ne)?\s*(?<x>[\w/.+#-]+(?:\s+[\w/.+#-]+){0,2}?)\s+(?:kahan|kaha|kidhar|kis jagah|kis project mein)\s+(?:use|kaam)\s+(?:kiya|kia)(?:\s+(?:hai|he|h|hain))?$"#) {
+            return "Where have you used \(whereUsed.g("x"))?"
+        }
+        if let usedSkill = s.rxMatch(#"^(?:kya\s+)?(?:aapne|apne|tumne|aap ne)?\s*(?<x>[\w/.+#-]+(?:\s+[\w/.+#-]+){0,2}?)(?:\s+(?:pe|par|mein|me|ke saath|ke sath|ke upar))?\s+(?:use|kaam)\s+(?:kiya|kia)(?:\s+(?:hai|he|h|hain))?$"#),
+           !usedSkill.g("x").rxHas(#"^(?:kya|aap|aapne|kabhi|koi|kuch|ye|yeh|is|isko|isse|usko)$"#),
+           !usedSkill.g("x").rxHas(#"\b(?:kahan|kaha|kidhar|kab|kaise|kyun|kyon|kyu|kitna|kitne|kitni|kaun|kaunsa|kis|kya)\b"#) {
+            return "Have you used \(usedSkill.g("x"))?"
+        }
+        if let knowsSkill = s.rxMatch(#"^(?:kya\s+)?(?:aapko|apko|tumhe|tumko)\s+(?<x>[\w/.+#-]+(?:\s+[\w/.+#-]+){0,2}?)\s+(?:aata|aati|ata|ati|aate)(?:\s+(?:hai|he|h|hain))?$"#) {
+            return "Do you know \(knowsSkill.g("x"))?"
+        }
+        if s.rxHas(#"^(?:(?:aapka|apka|aapko|your)\s+)?(?:total|overall|kul)\s+(?:kitne\s+(?:saal|varsh|years?)\s+(?:ka|ki)\s+)?(?:experience|exp|anubhav)\s+(?:kitna\s+)?(?:hai|he|h)$|^(?:(?:aapka|apka|aapko|your)\s+)?(?:total|overall|kul)\s+kitne\s+(?:saal|varsh|years?)\s+(?:ka|ki)\s+(?:experience|exp|anubhav)\s+(?:hai|he|h)$|^(?:aapko|apko|aapke paas)\s+kitne\s+(?:saal|varsh|years?)\s+(?:ka|ki)\s+(?:experience|exp|anubhav)\s+(?:hai|he|h)$"#) {
+            return "How many years of experience do you have?"
+        }
+        if let expYears = s.rxMatch(#"^(?<x>[\w/.+#-]+(?:\s+[\w/.+#-]+){0,2}?)\s+(?:mein|me|main|pe|par|ke saath|ke sath)\s+(?:kitne\s+(?:saal|varsh|years?)\s+(?:ka|ki)|kitna)\s+(?:experience|exp|anubhav)\s+(?:hai|he|h)$"#),
+           !expYears.g("x").rxHas(#"^(?:total|overall|kul|aapka|apka|aapko)$"#) {
+            return "How many years of experience do you have in \(expYears.g("x"))?"
+        }
+        if let expSkill = s.rxMatch(#"^(?:kya\s+)?(?:aapko\s+|aapke paas\s+|apke paas\s+)?(?<x>[\w/.+#-]+(?:\s+[\w/.+#-]+){0,2}?)\s+(?:mein|me|main|ka|ki)\s+(?:koi\s+)?(?:experience|exp|anubhav)(?:\s+(?:hai|he|h))?$"#) {
+            return "Do you have experience with \(expSkill.g("x"))?"
+        }
+        if s.rxHas(#"\b(?:koi|aur|dusra|doosra|dusre|doosre|other|any)\s+(?:(?:aur|dusra|doosra|other|job)\s+)?offers?\b|\boffers?\s+(?:in hand|haath mein|hath mein|hand mein)\b"#) {
+            return "Do you have any other offers?"
+        }
+        if s.rxHas(#"^(?:kya|kia)\s+(?:aap|ap|aapne|apne|tum|tumne|aapko|apko)\b"#) && !s.rxHas(#"\b(?:bata|samjha|explain|describe|likh|dikha)\w*"#) {
+            return "Are you able to do this?"
+        }
+        if let what = s.rxMatch(#"^(.+?)\s+(?:kya|kia)\s+"# + hinglishIs + "$") { return "What is \(hinglishTopic(what.g(1)))?" }
+        // Any other sentence in front: judge the last one, which is the question (Windows round 38).
+        let sentences = s.rxSplit(#"(?<=[.!?])\s+"#)
+        if sentences.count > 1, let lastSentence = sentences.last {
+            let last = hinglishForType(lastSentence)
+            if last != lastSentence { return last }
+        }
+        return original
+    }
+
+    /// Whether the facts describe a fresher: no current job, so no notice period and no current pay (Windows round 60).
+    static func factsSayFresher(_ facts: String) -> Bool {
+        if facts.rxHas(#"\b(?:19|20)\d{2}\s*(?:-|–|—|to)\s*(?:present|now|current|till date|today)\b|\bcurrently (?:working|employed)\b"#, .caseInsensitive) { return false }
+        return facts.rxHas(#"\bfreshers?\b|\brecent(?:ly)? (?:graduated|graduate|grad)\b|\bfresh graduate\b|\bentry[- ]level\b|\bno (?:prior |previous )?(?:work|professional|industry|full[- ]time) experience\b"#, .caseInsensitive)
+    }
+
+    /// No job now: a fresher, or every date range ended before this year with none running to the present (Windows round 63).
+    static func factsSayNoCurrentJob(_ facts: String) -> Bool {
+        if factsSayFresher(facts) { return true }
+        if facts.rxHas(#"\bcurrently (?:working|employed)\b"#, .caseInsensitive) { return false }
+        let ranges = facts.rxMatches(#"\b(?:19|20)\d{2}\s*(?:-|–|—|to)\s*((?:19|20)\d{2}|present|now|current|till date|today)\b"#, .caseInsensitive)
+        if ranges.isEmpty { return false }
+        var latest = 0
+        for r in ranges {
+            guard let end = Int(r.g(1)) else { return false }   // runs to the present
+            latest = max(latest, end)
+        }
+        return latest < Calendar.current.component(.year, from: Date())
+    }
+
+    /// Windows round 76: the extra points under a question about the person stay on the person.
+    private static let personalMoreToSay =
+        "The MORE TO SAY lines stay on this question: what you could add about yourself if asked, such as what you want in your next team or what has shaped this view, never a technical topic, tool or system."
+
+    private static let otherPersonsReaction =
+        #"\bhow did (?:your |the |ur |my )?(?<who>manager|boss|lead|team ?lead|supervisor|client|customer|stakeholders?|product owner|director|cto|ceo|leadership|management) (?:react|respond|take it|take the news|handle it|feel)\b|"# +
+        #"\bwhat did (?:your |the |ur )?(?<who2>manager|boss|lead|team ?lead|supervisor|client|customer|stakeholders?|director|cto|ceo) (?:say|think|tell)\b|"# +
+        #"\bwhat was (?:your |the |ur )?(?<who3>manager|boss|lead|team ?lead|supervisor|client|customer|stakeholders?)(?:'s)? (?:reaction|response)\b"#
+
+    /// True when the question does not ask how someone else reacted, or when the earlier answer or the facts say how they did
+    /// (Windows round 58).
+    func otherPersonsReactionGiven(_ question: String, facts: String) -> Bool {
+        guard let m = Self.hinglishForType(question).rxMatch(Self.otherPersonsReaction, .caseInsensitive) else { return true }
+        let earlier = (history.last?.a ?? "") + "\n" + facts
+        let name = m.group("who") ?? m.group("who2") ?? m.group("who3") ?? ""
+        let who = NSRegularExpression.escapedPattern(for: name).replacingOccurrences(of: " ", with: #"\s*"#)
+        return earlier.rxHas(#"\b"# + who + #"s?\b[^.!?]{0,80}\b(?:said|says|told|asked|thanked|praised|reacted|responded|agreed|approved|appreciated|was (?:happy|pleased|upset|angry|concerned|worried|relieved|impressed)|felt)\b"#, .caseInsensitive)
+    }
+
+    /// Whether the facts name a job before the current one (Windows round 56).
+    static func factsGiveEarlierRole(_ facts: String) -> Bool {
+        if facts.rxHas(#"\b(?:previously|previous (?:role|job|company|employer|position)|earlier (?:role|job|company|position)|before (?:that|this|joining)|prior (?:to|role|job)|former|formerly|internship|interned)\b"#, .caseInsensitive) { return true }
+        return facts.rxCount(#"\b(?:19|20)\d{2}\s*(?:-|–|—|to)\s*(?:(?:19|20)\d{2}|present|now|current|till date|today)\b"#, .caseInsensitive) >= 2
+    }
+
+    static let careerGapQuestion =
+        #"\b(?:gap|career break|break in (?:your )?(?:career|employment|work)|time off)\b[^?.]{0,40}\b(?:resume|cv|career|employment|work|experience)\b|\b(?:resume|cv|career|employment)\b[^?.]{0,20}\bgap\b"#
+
+    private static let personalQuestionShape =
+        #"^what (?:is|are) your (?:[\w-]+ ){0,3}(?:style|hobbies|hobby|interests|passions?|goals?|values|motivations?|routine)\b|"# +
+        #"^what (?:is|was) your (?:current |previous |last |present |highest |latest )?(?:company|employer|organi[sz]ation|designation|"# +
+        #"title|qualification|degree|college|university|location|city|team size|(?:total |overall |work |relevant )?experience|background|"# +
+        #"profile|domain|tech stack|skill ?set|skills|area of expertise|expertise)\b|"# +
+        #"^how do (?:you|u) (?:prioriti[sz]e|keep (?:your skills|yourself|up)|stay (?:up to date|current|updated|motivated|organi[sz]ed)|"# +
+        #"learn new|manage your time|balance|unwind|relax)\b"#
+
+    /// The candidate's own figure: CSAT, AHT, targets, hiring ratios, a teacher's pass percentage (Windows rounds 61, 72, 73).
+    static let personalMetric =
+        #"\bwhat (?:is|was|are|were) (?:your|ur) (?:current |last |latest |average |monthly |quarterly |yearly |overall |personal |typical )?"# +
+        #"(?:csat|nps|aht|fcr|kpis?|(?:quality|qa|csat|nps|performance|appraisal|customer satisfaction) (?:score|rating)|scores?|targets?|"# +
+        #"target achievement|achievements? (?:against|vs) target|productivity|typing speed|wpm|sales(?: numbers?| figures?| targets?)?|revenue|"# +
+        #"quota(?: attainment)?|conversion(?: rate)?|appraisal(?: rating)?|ratings?|utili[sz]ation|"# +
+        #"(?:offer[- ]to[- ]join(?:ing)?|offer acceptance|joining|closure|selection|conversion|attrition|retention|hit|success|win) (?:ratio|rate))\b|"# +
+        #"\bwhat (?:is|was) the (?:pass|success|placement|selection|conversion|retention|completion|attendance) (?:percentage|rate|ratio) of (?:your|ur) \w+"#
+
+    /// The person's own outlook: passions, dream job, success, expectations, philosophy (Windows rounds 69 and 73).
+    static let personalOutlook =
+        #"\bwhat (?:are|r) (?:you|u) (?:most |really |truly )?passionate about\b|\bwhat (?:is|was) (?:your|ur) (?:dream (?:job|role|company)|ideal (?:job|role))\b|"# +
+        #"\bhow do (?:you|u) (?:measure|define|see) success\b|\bwhat does success (?:mean|look like) (?:to|for) (?:you|u)\b|"# +
+        #"\bwhat (?:are|is) (?:your|ur) expectations?\b|\bwhat (?:is|was) (?:your|ur) (?:\w+ )?philosophy\b"#
+
+    private static let hobbiesQuestion = #"\b(?:hobbies|hobby|interests outside|free time|spare time|outside (?:of )?work|for fun)\b"#
+    private static let feedbackReceivedQuestion =
+        #"\bwhat (?:feedback|kind of feedback|praise) (?:have|did|do) (?:you|u) (?:receive|received|get|got|gotten)\b|\bfeedback (?:have you|did you|you have|you've) (?:received|got|gotten)\b|\bwhat did your (?:manager|boss|lead|team ?lead|supervisor) (?:say|tell)\b"#
+    private static let describeYouQuestion =
+        #"\bhow (?:would|will|do|does|might) (?:your |ur )?(?:manager|boss|lead|team ?lead|supervisor|colleagues?|co-?workers?|teammates?|peers?|team|friends?|reports?) (?:describe|see|rate|call|define)\b|\bwhat would (?:your |ur )?(?:manager|boss|lead|colleagues?|co-?workers?|teammates?|team|peers?) say about (?:you|u)\b"#
+    private static let careerGoalsQuestion =
+        #"\b(?:where do (?:you|u) see yourself|career (?:goals?|plans?|aspirations?|path)|(?:long|short)[- ]term (?:goals?|plans?)|(?:five|5|ten|10|three|3) years from now|future (?:goals?|plans?)|what do (?:you|u) want to (?:become|be|achieve))\b"#
+
+    /// A question about the person stands on its own however short it is (Windows round 83).
+    private func standsOnItsOwn(_ question: String) -> Bool {
+        let e = Self.hinglishForType(question).lowercased()
+        if e.rxHas(#"\b(?:you|u) (?:just )?(?:said|mentioned|told|stated)\b|\b(?:earlier|before|that|those|it)\b"#) { return false }
+        switch detectType(question) {
+        case .intro, .weakness, .whyRole, .salary, .availability, .interviewClosing, .candidateQuestions: return true
+        default: break
+        }
+        return e.rxHas(Self.personalOutlook, .caseInsensitive) || e.rxHas(Self.leavingQuestion) || e.rxHas(Self.careerGapQuestion, .caseInsensitive)
+            || e.rxHas(Self.hobbiesQuestion) || e.rxHas(Self.feedbackReceivedQuestion) || e.rxHas(Self.describeYouQuestion) || e.rxHas(Self.careerGoalsQuestion)
+    }
+
+    /// The skill a yes or no experience question asks about: "Have you worked with Docker?" gives "Docker" (Windows round 90).
+    static func askedSkill(_ question: String) -> String {
+        guard let m = question.rxMatch(#"\b(?:have (?:you|u) (?:ever )?(?:worked (?:with|on)|used|tried)|do (?:you|u) know|are (?:you|u) familiar with|do (?:you|u) have (?:any )?(?:experience|exposure|knowledge) (?:with|in|of|on)|any experience (?:with|in))\s+(?<x>[\w.#+/-]+(?: [\w.#+/-]+){0,3}?)(?:\s+(?:before|ever|at all|in production|at work|professionally))?\s*[?.!]*\s*$"#, .caseInsensitive) else { return "" }
+        let x = m.g("x").trimmedWS
+        if x.rxHas(#"^(?:what|how|why|when|where|which|who|whom|if|whether|about|anyone|someone|anything|our|the company|this company|us|me|him|her|them|it|that)\b"#, .caseInsensitive) ||
+            x.rxHas(#"^(?:hindi|english|tamil|telugu|kannada|marathi|bengali|gujarati|malayalam|punjabi|urdu|french|german|spanish|japanese|arabic)$"#, .caseInsensitive) { return "" }
+        return x.rxReplace(#"^(?:a|an|the|any)\s+"#, "", .caseInsensitive)
+    }
+
+    /// Whether the facts give a skill, written any way or under a name that includes it (Windows rounds 92 and 123).
+    static func factsNameSkill(_ skill: String, _ facts: String) -> Bool {
+        var bare = skill.trimmedWS.rxReplace(#"^(?:apache|amazon|aws|microsoft|ms|google|oracle|ibm|adobe|meta)\s+"#, "", .caseInsensitive)
+        bare = bare.rxReplace(#"\s+(?:framework|platform)$"#, "", .caseInsensitive)
+        if !bare.isEmpty && bare.lowercased() != skill.trimmedWS.lowercased() && factsNameSkill(bare, facts) { return true }
+        let letters = skill.lowercased().rxReplace(#"[\s.\-_]"#, "")
+        if letters.isEmpty { return false }
+        let spaced = letters.map { NSRegularExpression.escapedPattern(for: String($0)) }.joined(separator: #"[\s.\-_]?"#)
+        if facts.rxHas(#"(?<![\w])"# + spaced + #"(?![\w])"#, .caseInsensitive) { return true }
+        for (asked, evidence) in skillEvidence {
+            if skill.trimmedWS.rxHas("^(?:" + asked + ")$", .caseInsensitive) &&
+                facts.rxHas(#"(?<![\w])(?:"# + evidence + #")(?![\w])"#, .caseInsensitive) { return true }
+        }
+        return false
+    }
+
+    // One way only: EKS shows Kubernetes, Kubernetes does not show EKS.
+    private static let skillEvidence: [(String, String)] = [
+        (#"postgres|postgresql|psql"#, #"postgres(?:ql)?|psql"#),
+        (#"kubernetes|k8s|kube"#, #"kubernetes|k8s|eks|aks|gke|openshift"#),
+        (#"aws|amazon web services|amazon cloud"#, #"aws|amazon web services|eks|ec2|s3|lambda|rds|dynamodb|sqs|sns|cloudwatch|ecs|fargate"#),
+        (#"sql|rdbms|relational databases?"#, #"sql|postgres(?:ql)?|mysql|mariadb|oracle|sqlite|sql server|mssql|t-sql|pl/sql|rdbms"#),
+        (#"nosql|no sql"#, #"nosql|mongo(?:db)?|cassandra|dynamodb|redis|couchbase|cosmos ?db|elasticsearch"#),
+        (#"javascript|js"#, #"javascript|js|typescript|node(?:\.?js)?|react(?:\.?js)?|angular|vue(?:\.?js)?"#),
+        (#"mongo|mongodb"#, #"mongo(?:db)?"#),
+        (#"gcp|google cloud(?: platform)?"#, #"gcp|google cloud|gke|bigquery"#),
+        (#"azure|microsoft azure"#, #"azure|aks"#),
+        (#"(?:the )?cloud|cloud computing|public cloud"#, #"aws|azure|gcp|google cloud|eks|aks|gke|ec2|s3|cloud"#),
+        (#"containers?|containeri[sz]ation"#, #"docker|kubernetes|k8s|eks|aks|gke|ecs|openshift|containers?"#),
+        (#"messaging|message (?:queues?|brokers?)|event streaming|pub ?sub"#, #"kafka|rabbitmq|sqs|sns|pub ?sub|activemq|kinesis"#),
+        (#"caching"#, #"redis|memcached|caching|cache"#),
+        (#"spring"#, #"spring(?: boot| mvc| cloud)?"#),
+    ]
+
+    private static let spokenLanguage =
+        #"\b(?<lang>hindi|tamil|telugu|kannada|marathi|bengali|bangla|gujarati|malayalam|punjabi|urdu|odia|oriya|assamese|konkani|french|german|spanish|japanese|arabic|mandarin|chinese|korean|portuguese|italian|russian|dutch)\b"#
+
+    /// The format for a spoken language the facts do not settle, or "" (Windows round 98).
+    static func spokenLanguageGap(_ english: String, facts: String) -> String {
+        let e = english
+        if e.rxHas(#"\b(?:which|what|how many) (?:other )?languages (?:do|can|could) (?:you|u) (?:speak|converse|communicate)\b|\blanguages (?:do|can) (?:you|u) speak\b|\b(?:mother tongue|native language|spoken languages|languages known)\b"#) {
+            return "1 short sentence in English: \"I speak English and [your other languages].\", naming any other spoken language the verified facts give before the brackets. The candidate fills in the brackets; never name another language yourself."
+        }
+        guard let m = e.rxMatch(spokenLanguage),
+              e.rxHas(#"\b(?:know|speak|fluent|comfortable|handle (?:calls|customers|chats?|clients)|take calls|read|write|converse|communicate|proficien\w*|bol)\b"#) else { return "" }
+        let lang = m.g("lang").capitalizedFirst
+        if facts.rxHas(#"\b"# + NSRegularExpression.escapedPattern(for: lang) + #"\b"#, .caseInsensitive) { return "" }
+        return "Whether and how well the candidate speaks \(lang) is not in the verified facts. Reply with exactly this one sentence and nothing before or after it, in English: \"My \(lang) is [your level in \(lang)].\" The candidate fills in the brackets and says the rest; never add a level, a yes, a no or anything about calls."
+    }
+
+    private static func skillIsUnnamed(_ skill: String, _ facts: String) -> Bool {
+        !factsNameSkill(skill, facts) && !(skill.rxHas(developerBasics, .caseInsensitive) && factsShowSoftwareWork(facts))
+    }
+
+    /// Windows round 90's answer for a skill the facts do not name: what it is, then the closest real work, claiming nothing.
+    private static func unnamedSkillFormat(_ skill: String, _ facts: String) -> String {
+        "2 short sentences, about 25 to 45 words. \(skill) is not named in the verified facts, so never claim to have used it and never flatly say no either: the candidate may know it. Say in one plain line what it is or what it is for, showing you understand it. Then one sentence that starts \"In my own work I have\" and names the one piece of work or tool in the facts closest to it, exactly as they give it, never the whole list: never say that you, your team or your project used \(skill) or anything like it, not even for small scripts or setup. Never invent a project, version or length of time." + partlyNamedHint(skill, facts)
+    }
+
+    /// The skill a "how many years / how long / how much experience ... with X" question asks about, or "" (Windows round 124).
+    static func durationSkill(_ english: String) -> String {
+        guard let m = english.rxMatch(#"^how (?:many years(?: of (?:experience|exp))?(?: (?:do|have) (?:you|u)(?: have| got)?)?|long (?:have|did) (?:you|u) (?:worked|been working|used|been using)|much (?:experience|exp|hands-on experience) (?:do|have) (?:you|u)(?: have| got)?|many years have (?:you|u) (?:worked|been working|used))\s+(?:in|with|on|using|of)\s+(?<x>[\w.#+/-]+(?:\s+[\w.#+/-]+){0,2}?)\s*[?.!]*\s*$"#, .caseInsensitive) else { return "" }
+        let x = m.g("x").trimmedWS.rxReplace(#"^(?:a|an|the)\s+"#, "", .caseInsensitive)
+        return x.rxHas(#"^(?:total|it|this|that|them|your career|the industry|industry|software|the field|this field|your field|your role|this role)$"#, .caseInsensitive) ? "" : x
+    }
+
+    private static func skillDurationGiven(_ skill: String, _ text: String) -> Bool {
+        let e = NSRegularExpression.escapedPattern(for: skill)
+        return text.rxHas(e + #"[^.\n]{0,25}?\b\d+\+?\s*(?:years?|yrs)\b|\b\d+\+?\s*(?:years?|yrs)\b[^.\n]{0,15}?"# + e, .caseInsensitive)
+    }
+
+    /// When the facts give part of an unnamed skill's name, that work is the closest (Windows round 122).
+    private static func partlyNamedHint(_ skill: String, _ facts: String) -> String {
+        for word in skill.rxSplit(#"[\s/-]+"#) where word.count >= 4 &&
+            !word.rxHas(#"^(?:tool|tools|framework|platform|service|services|cloud|data|based|server|studio)$"#, .caseInsensitive) &&
+            facts.rxHas(#"(?<![\w])"# + NSRegularExpression.escapedPattern(for: word) + #"(?![\w])"#, .caseInsensitive) {
+            return " The facts do mention \(word): the work they give with \(word) is the closest, so name that."
+        }
+        return ""
+    }
+
+    /// The basics of a developer's own field, never a tool to leave unclaimed (Windows round 101).
+    private static let developerBasics =
+        #"^(?:oop|oops|object[- ]oriented(?: programming| design)?|multi-?threading|concurrency|threads|design patterns?|data structures?(?: and algorithms)?|algorithms?|dsa|rest(?:ful)?(?: apis?| services| web services)?|apis?|web services|http|json|git|github|version control|unit tests?|unit testing|testing|debugging|code reviews?|solid(?: principles)?|agile|scrum|sql|databases?|exception handling|collections)$"#
+
+    private static func factsShowSoftwareWork(_ facts: String) -> Bool {
+        facts.rxHas(#"\b(?:java|python|c#|c\+\+|javascript|typescript|golang|kotlin|ruby|php|node\.?js|developer|software|programming|programmer|backend|frontend|full ?stack|microservices?|computer science)\b"#, .caseInsensitive)
+    }
+
+    /// A choice for a stated use (Windows rounds 87 and 117), never a question about a person or an approach.
+    private static let choiceForAUse =
+        #"^(?!.*\b(?:describe|yourself|your (?:manager|boss|team|colleagues?|friends?)|approach|steps?|method|strategy|process|technique|way)\b)"# +
+        #"(?:.*\b(?:would|will|should|could) (?:you|u|we|one|i) (?:use|choose|pick|go with|recommend|prefer|reach for)\b[^?.]{0,40}\b(?:for|to)\b|.*\b(?:is|are) (?:the )?(?:best|better|right|ideal|good|most suitable)\b[^?.]{0,15}\bfor\b|.*\bbest (?:database|db|tool|framework|language|cloud|stack)s? for\b)"#
+
+    private static let choiceForAUseFormat =
+        "One short spoken paragraph, 40 to 70 words. Name the choice that fits the use asked about, the main reason it fits, and the trade-off or when you would pick something else. Choose for that use, not because it is what you already run: bring in your own work only where it truly is the same kind of use, and tell nothing as having happened."
+
+    /// What something did to customers or the business (Windows round 109).
+    private static let impactQuestion =
+        #"\b(?:impact|effect|affect)\w*\b[^?.]{0,20}\b(?:on|for)\b[^?.]{0,12}\b(?:customers?|users?|clients?|business|revenue|sales|company)\b|\bhow did (?:it|that|this|the (?:issue|bug|outage|incident|problem)) (?:affect|impact|hurt)\b|\b(?:business|customer|user|client|revenue) (?:impact|effect)\b"#
+
+    private func impactGiven(_ facts: String) -> Bool {
+        ((history.last?.a ?? "") + "\n" + facts).rxHas(#"\b(?:customers?|users?|clients?|revenue|refunds?|complain\w*|tickets?|charged|reconcil\w*|lost|saved|downtime|outage)\b"#, .caseInsensitive)
+    }
+
+    /// A working condition asked as yes or no (Windows rounds 89 and 126: "shift" alone is moving).
+    static let workCondition =
+        #"\b(?:shifts|(?:day|morning|evening|general|late|early|us|uk|split|graveyard|weekend)\s+shift|night|nights|weekends?|on[- ]?call|travel(?:ling|ing)?|overtime|work from (?:the )?office|wfo|onsite|on-site|odd hours|late hours|public holidays|24/7|24x7|production support|rotational|rotation)\b"#
+
+    /// Moving for the job: "relocate", "shift to Bangalore", "move to Pune" (Windows round 126).
+    private static let relocationQuestion = #"relocat|\b(?:shift|shifting|move|moving)\s+to\b"#
+
+    /// Which tool the candidate or their team uses (Windows round 88).
+    private static let ownToolQuestion =
+        #"\b(?:what|which) (?!(?:[\w/-]+ ){0,2}(?:data structure|algorithm|approach|pattern|technique|method|strateg|way\b|logic|formula|steps?\b))(?:[\w/-]+ ){0,3}(?:do|does) (?:you|u|your team|your company|you guys|your organi[sz]ation) (?:currently |mostly |usually |mainly )?use\b"#
+
+    /// A short question that points back at what was just said (Windows rounds 84, 107, 108).
+    private static let pointsBackAtAnswer =
+        #"\b(?:it|its|that|this|those|these|they|them|there|then)\b|\b(?:did|were|was|had) (?:you|u|your|the|it|they|that|this)\b|\b(?:your|the) team\b|\bteam size\b|\byour (?:role(?! model)|part|project|stack|setup)\b|\b(?:were|was) (?:affected|impacted|involved|lost|duplicated)\b|\bwhat happened (?:next|then|after(?:wards)?)\b"#
+
+    static func isOwnWorkQuestion(_ question: String) -> Bool {
+        question.rxHas(#"\b(?:your|ur) (?:current |last |recent |previous |present |latest |main |own )?(?:project|projects|role|roles|responsibilit\w*|day to day|day-to-day)\b"#, .caseInsensitive) ||
+            question.lowercased().contains("roles and responsibilities") || question.rxHas(ownPracticeQuestion, .caseInsensitive)
+    }
+
+    /// How the candidate does their own work: "How do you deploy your services?" (Windows round 93).
+    private static let ownPracticeQuestion =
+        #"\bhow (?:do|does|did) (?:you|u|your team|you guys|your company) (?:usually |normally |typically |generally )?(?:\w+ ){1,2}?(?:your|ur|our) (?:\w+ ){0,2}?(?:services?|microservices?|code|codebase|apis?|endpoints?|applications?|apps?|systems?|deployments?|releases?|databases?|schemas?|tests?|pipelines?|infrastructure|clusters?|logs?|builds?|features?|data|software|product)\b"#
+
+    // MARK: - Question type
+
+    func detectType(_ q0: String) -> QuestionType {
+        let q = Self.hinglishForType(q0)   // Windows round 36: classified as the English question it asks
+        let t = q.lowercased().trimmedWS
+        let hasQuestionMark = t.contains("?")
+        let wordCount = t.rxWordCount
+        let lastAnswerHadCode = history.last?.a.contains("```") ?? false
+
         if Self.isCandidateQuestionInvitation(t) { return .candidateQuestions }
         if priorCandidateQuestionInvitations > 0 && Self.isCandidateQuestionFollowUp(t) { return .candidateQuestions }
         if Self.isInterviewEndStatement(t) { return .interviewClosing }
 
-        // Once the candidate has been invited to ask questions, a long interviewer turn is
-        // their answer, not a question to recite back.
         if priorCandidateQuestionInvitations > 0, wordCount >= 45, !t.hasSuffix("?"),
-           t.range(of: #"\b(your|yourself|tell me|walk me|can you|could you|would you|do you)\b"#, options: .regularExpression) == nil {
+           !t.rxHas(#"\b(your|yourself|tell me|walk me|can you|could you|would you|do you)\b"#) {
             return .contextStatement
         }
 
-        // Coding tasks first: "I'm going to give you an exercise: write a function..." opens
-        // like an introduction and would otherwise only be acknowledged.
         if Self.isCodingRequest(t) { return .coding }
+        // Windows round 48: right after a code answer, a request to change it gets code.
+        if lastAnswerHadCode && t.rxHas(Self.codeChangeRequest) && t.rxHas(Self.pointsAtTheCode) && wordCount <= 16 { return .coding }
+        // Windows round 80: "What is the time complexity?" right after code asks about the code just given.
+        if lastAnswerHadCode && wordCount <= 12 &&
+            t.rxHas(#"\b(?:time|space|runtime|memory) complexity\b|\bbig ?o\b|\bhow would (?:you|u) test (?:it|this|that|the code|the function)\b"#) {
+            return .followUp
+        }
 
-        let startsWithInterviewerInfo =
-            t.hasPrefix("my name is") || t.hasPrefix("i am ") || t.hasPrefix("i'm ") ||
-            t.hasPrefix("we are ") || t.hasPrefix("we're ") || t.hasPrefix("this role") ||
-            t.hasPrefix("this position") || t.hasPrefix("our company") ||
-            t.hasPrefix("the company") || t.hasPrefix("i work at") ||
-            t.hasPrefix("i work for") || t.hasPrefix("i currently") ||
-            t.hasPrefix("just so you know") || t.hasPrefix("fyi") || t.hasPrefix("by the way")
+        let startsWithInterviewerInfo = ["my name is", "i am ", "i'm ", "we are ", "we're ", "this role", "this position",
+                                         "our company", "the company", "i work at", "i work for", "i currently",
+                                         "just so you know", "fyi", "by the way"].contains { t.hasPrefix($0) }
         if startsWithInterviewerInfo && !hasQuestionMark { return .contextStatement }
 
-        // A long declarative turn that explains the team or process is acknowledged, not
-        // answered — but only with positive evidence it is an explanation, and never when
-        // it is addressed to the candidate ("so for this next one I want you to describe
-        // how you would design a URL shortener"). When unsure, answer it.
-        let startsLikeQuestionOrCommand = t.range(of: #"^(what|why|how|when|where|who|which|do|does|did|is|are|can|could|would|will|have|has|tell|describe|explain|define|compare|walk|give|share|write|create|build|implement|develop|generate|code|program|solve|show)\b"#, options: .regularExpression) != nil
-        let addressesCandidate = t.range(of: #"\b(you|your|yourself|walk me|tell me|imagine|suppose|let's say|lets say|assume|design|debug|describe|explain|implement|build)\b"#, options: .regularExpression) != nil
-        let explainsSomething = t.range(of: #"\b(we|we're|we've|we'll|our|the team|this team|the company|the role|this role|the position|the process|the interview|the project|the product)\b"#, options: .regularExpression) != nil
+        let startsLikeQuestionOrCommand = t.rxHas(#"^(what|why|how|when|where|who|which|do|does|did|is|are|can|could|would|will|have|has|tell|describe|explain|define|compare|walk|give|share|write|create|build|implement|develop|generate|code|program|solve|show)\b"#)
+        let addressesCandidate = t.rxHas(#"\b(you|your|yourself|walk me|tell me|imagine|suppose|let's say|lets say|assume|design|debug|describe|explain|implement|build)\b"#)
+        let explainsSomething = t.rxHas(#"\b(we|we're|we've|we'll|our|the team|this team|the company|the role|this role|the position|the process|the interview|the project|the product)\b"#)
         if !hasQuestionMark && !startsLikeQuestionOrCommand && !addressesCandidate && explainsSomething && wordCount >= 18 {
+            return .contextStatement
+        }
+        // Windows round 44: a shorter line about the interviewer's own team or product is context.
+        if !hasQuestionMark && !addressesCandidate &&
+            t.rxHas(#"^(?:(?:so|okay|ok|alright|right|well)[,\s]+)*(?:our (?:team|product|platform|stack|project|department|group|org|organi[sz]ation|clients?|customers?|company|business|tech stack)|we (?:use|have|build|are building|are migrating|are moving|work|mostly|currently|recently|also|handle|run|ship|sell|serve|just))\b"#) &&
+            !t.rxHas(#"\b(?:how|what|why|which|when|where|who|can|could|would|will|do|does|did|tell|describe|explain|walk)\b(?![-'])"#) {
             return .contextStatement
         }
 
@@ -846,205 +1383,241 @@ class PromptBuilder {
 
         if t.contains("tell me more") || t.contains("can you elaborate") ||
            t.contains("expand on that") || t.contains("go deeper") ||
-           t.contains("what do you mean by") || t.contains("elaborate on") ||
-           t.contains("go on") || t.contains("continue") { return .followUp }
+           t.rxHas(#"\bwhat do (?:you|u) mean by (?:that|it|this|those|these|the last|what you said)\b"#) || t.contains("elaborate on") ||
+           t.contains("go on") || t.contains("continue") ||
+           t.contains("more details") || t.contains("more detail") || t.contains("explain more") || t.contains("say more") {
+            return .followUp
+        }
+        // Windows round 45: "Why?", "Any example?", "And the downside?" right after an answer.
+        if !history.isEmpty && Self.isShortFollowUp(t) { return .followUp }
 
-        // Story requests that open like a yes/no question: "Can you think of a
-        // specific project where you and a researcher disagreed?" wants the story.
-        if t.range(of: #"\b(can you think of|could you think of|can you recall|do you remember a|a specific (project|time|situation|example|case)|a time (when|where)|(project|situation|case) where)\b"#,
-                   options: .regularExpression) != nil {
+        if t.rxHas(#"\b(can you think of|could you think of|can you recall|do you remember a|a specific (project|time|situation|example|case)|a time (when|where)|(project|situation|case) where)\b"#) {
             return .behavioral
         }
 
-        // "Can you tell me about the RESTful services you built?" is a request, not a
-        // yes/no question, and answering it in one or two sentences leaves it thin.
-        // Classify it by what is asked for, without the polite prefix.
-        if let polite = t.range(of: #"^(?:so |and |okay |ok |now |alright )?(?:can|could|would|will) (?:you|u) (?:please )?(?=(?:tell|walk|describe|explain|talk|share|give|go over|go through|elaborate|expand|read|list|summari[sz]e|brief|take me|help me understand)\b)"#,
-                                options: .regularExpression) {
-            let rest = String(t[polite.upperBound...])
-            if rest.range(of: #"\b(your|ur) (?:past |previous |work |professional |overall )?(experience|background|resume|career|journey)\b(?! (?:with|in|on|using|of|at)\b)"#,
-                          options: .regularExpression) != nil {
+        // Windows round 54: "Can you start by telling me about yourself?" is the request after "start by".
+        if let startBy = t.rxMatch(#"^(?:(?:so|and|okay|ok|now|alright)[,\s]+)*(?:can|could|would|will) (?:you|u) (?:please |just )?(?:start|begin) (?:by|with) (\w+)(.*)$"#),
+           let verb = Self.gerundRequests[startBy.g(1)] {
+            return detectType(verb + startBy.g(2))
+        }
+
+        if let polite = t.rxMatch(#"^(?:so |and |okay |ok |now |alright )?(?:can|could|would|will) (?:you|u) (?:(?:please|just|kindly|quickly|briefly|once) )*(?=(?:tell|walk|describe|explain|define|compare|differentiate|distinguish|talk|share|give|go over|go through|elaborate|expand|read|list|summari[sz]e|brief|take me|help me understand)\b)"#) {
+            let rest = t.utf16Suffix(from: polite.end)
+            if !rest.rxHas(Self.careerGapQuestion, .caseInsensitive) &&
+                rest.rxHas(#"\b(your|ur) (?:past |previous |work |professional |overall )?(experience|background|resume|career|journey)\b(?! (?:with|in|on|using|of|at)\b)"#) {
                 return .intro
             }
             let inner = detectType(rest)
             return inner == .yesNo ? .general : inner
         }
 
-        // "Where do you see yourself in five years?" is about direction, not a
-        // technical explanation.
-        if t.range(of: #"\b(how|where) do (you|u) see\b"#, options: .regularExpression) != nil {
-            return .general
-        }
+        if t.rxHas(#"\b(how|where) do (you|u) see\b"#) { return .general }
 
-        // Work authorization is answered from the profile only, never explained
-        // like a technical term ("what is cap extension?").
         if Self.isWorkAuthorizationQuestion(t) { return .yesNo }
+        if Self.isOffersQuestion(t) { return .yesNo }
 
-        let yesNoStarters = ["are you","do you","can you","will you","have you",
-                             "is your","would you","did you","are u","r u"]
-        if yesNoStarters.contains(where: { t.hasPrefix($0) }) { return .yesNo }
-
-        if t.contains("stem opt") || t.contains("work authorization") ||
-           t.contains("sponsorship") || t.contains("relocat") || t.contains("visa") ||
-           t.contains("authorized to work") || t.contains("willing to") ||
-           t.contains("open to remote") || t.contains("background check") ||
-           t.contains("drug test") || t.contains("citizen") || t.contains("green card") ||
-           t.contains("overtime") || t.contains("travel required") ||
-           t.contains("hybrid") || t.contains("on-site") || t.contains("onsite") {
-            return .yesNo
+        // Windows round 54: "Can you join in 30 days?" is a start date question, never a flat no.
+        if t.rxHas(#"\b(?:can|could|will|would) (?:you|u) (?:be able to )?(?:join|start(?! (?:by|with)\b))\b[^?.]{0,25}\b(?:in|within|by|from|next|immediately|asap|right away|early|earlier|sooner|before|after|tomorrow|today)\b"#) {
+            return .availability
         }
-
-        if t.contains("salary") || t.contains("compensation") ||
-           t.contains("pay expectation") || t.contains("how much") ||
-           t.contains("rate expectation") || t.contains("package") || t.contains("ctc") {
+        // Windows round 72: someone else's pay, handled as part of the job, is about how the candidate works.
+        if t.rxHas(#"\bhow do (?:you|u) (?:negotiate|discuss|handle|close|manage) (?:the )?(?:salary|salaries|ctc|offers?|compensation|pay)\b[^?.]{0,20}\b(?:with|for) (?:a |an |the )?(?:candidates?|employees?|new hires?|people|clients?|vendors?)\b"#) {
+            return .situational
+        }
+        // Windows round 59: notice questions get the start date format.
+        if t.rxHas(#"\b(?:notice period|serving (?:your |the |my )?notice|on notice|buy ?out (?:your |the )?notice|notice buy ?out|last working (?:day|date)|relieving date)\b"#) {
+            return .availability
+        }
+        // Windows rounds 59 and 70: pay parts are pay, only with pay around them.
+        if t.rxHas(#"\b(?:fixed (?:and|&|\+) variable|variable pay|variable (?:part|portion|component) of (?:your |ur |the )?(?:ctc|salary|pay|package|compensation)|(?:ctc|salary|pay) break ?-?up|in[- ]hand (?:salary|pay|amount)|(?:your|ur) take[- ]home|take[- ]home (?:salary|pay|amount|ctc))\b|\b(?:salary|ctc|pay|package) (?:is |be )?negotiable\b"#) {
             return .salary
         }
 
-        if t.contains("start date") || t.contains("when can you start") ||
-           t.contains("notice period") || t.contains("available to join") ||
-           t.contains("earliest start") || t.contains("join us") { return .availability }
+        if t.rxHas(#"^(are you|do you|can you|will you|have you|is your|would you|did you|are u|r u)"#) { return .yesNo }
 
-        // Logistics / simple factual questions — must be answered in ONE short line,
-        // never a paragraph. (Visa/relocation/onsite are handled as yes/no above.)
-        if t.contains("where are you") || t.contains("where do you live") ||
-           t.contains("where are you based") || t.contains("where are you located") ||
-           t.contains("your location") || t.contains("current location") ||
-           t.contains("which city") || t.contains("what city") || t.contains("which country") ||
-           t.contains("what state") || t.contains("your address") ||
-           t.contains("time zone") || t.contains("timezone") ||
-           t.contains("where are you from") || t.contains("are you local") ||
-           t.contains("prefer to work") || t.contains("preferred location") ||
-           t.contains("prefer location") || t.contains("prefer to be based") ||
-           t.contains("where would you like to work") || t.contains("work from home") ||
-           t.contains("remote or office") || t.contains("remote or in") ||
-           t.contains("your age") || t.contains("how old are you") ||
-           t.contains("are you available") || t.contains("contact number") ||
-           t.contains("phone number") || t.contains("your email") {
+        if ["stem opt", "work authorization", "sponsorship", "relocat", "visa", "authorized to work", "willing to",
+            "open to remote", "background check", "drug test", "citizen", "green card", "overtime", "travel required",
+            "hybrid", "on-site", "onsite"].contains(where: { t.contains($0) }) {
+            return .yesNo
+        }
+
+        // Windows round 12: "How much experience you have in Spring Boot?" is not pay.
+        if t.contains("salary") || t.contains("compensation") || t.contains("pay expectation") ||
+            (t.contains("how much") && !t.rxHas(#"\bhow much (?:\w+ ){0,2}(?:experience|exp|exposure|time|years?|work|knowledge|hands-on|data|traffic|load|memory|code|testing)\b"#)) ||
+            t.contains("rate expectation") || t.contains("package") || t.contains("ctc") || t.rxHas(#"\b(?:hike|lpa)\b"#) {
+            return .salary
+        }
+
+        // Windows rounds 28 and 85: a timing word is needed, never a "why", never a past joining.
+        if t.contains("start date") || t.contains("when can you start") || t.contains("notice period") ||
+            t.contains("available to join") || t.contains("earliest start") || t.contains("joining date") || t.contains("date of joining") ||
+            (!t.rxHas(#"^\s*why\b|\bwhy (?:do|would|should|did)\b|\b(?:did|had) (?:you|u) (?:first )?join"#) &&
+             t.rxHas(#"\b(?:when|how soon|how early|how quickly|how fast)\b[^?.]{0,25}\bjoin\b|\bjoin(?: us)? (?:by|on|from|within|immediately|next)\b"#)) {
+            return .availability
+        }
+
+        if ["where are you", "where do you live", "where are you based", "where are you located", "your location",
+            "current location", "which city", "what city", "which country", "what state", "your address", "time zone",
+            "timezone", "where are you from", "are you local", "prefer to work", "preferred location", "prefer location",
+            "prefer to be based", "where would you like to work", "work from home", "remote or office", "remote or in",
+            "your age", "how old are you", "are you available", "contact number", "phone number", "your email"].contains(where: { t.contains($0) }) {
             return .logistics
         }
 
-        if t.contains("tell me about yourself") || t.contains("walk me through") ||
-           t.contains("introduce yourself") || t.contains("tell us about you") ||
-           (t.contains("background") && t.contains("yourself")) { return .intro }
+        if t.contains("tell me about yourself") || t.rxHas(Self.walkThroughBackground) ||
+            t.contains("introduce yourself") || t.contains("tell us about you") ||
+            (t.contains("background") && t.contains("yourself")) ||
+            t.rxHas(#"\b(?:tell|brief|describe|talk|say|share)\b[^?.]{0,25}\babout yourself\b"#) ||
+            t.rxHas(#"\b(?:give|start with|begin with)\b[^?.]{0,20}\b(?:brief |quick |short |small )?introduction\b|\byour introduction\b"#) {
+            return .intro
+        }
 
+        let asksWhenFact = t.rxHas(#"\bwhen did (?:you|u) (?:join|start|begin|graduate|finish|complete|leave|move|get|switch|pass)\b"#)
         if t.contains("tell me a time") || t.contains("tell me about a time") ||
-           t.contains("give me an example") || t.contains("describe a situation") ||
-           t.contains("walk me through a time") || t.contains("share an example") ||
-           t.contains("have you ever faced") || t.contains("when did you") {
+            t.contains("give me an example") || t.contains("describe a situation") ||
+            t.contains("walk me through a time") || t.contains("share an example") ||
+            t.contains("have you ever faced") || (t.contains("when did you") && !asksWhenFact) ||
+            t.rxHas(Self.pastEventStory) || t.rxHas(Self.storyRequest) {
             return .behavioral
         }
 
-        if t.contains("weakness") || t.contains("weaknesses") ||
-           t.contains("biggest failure") || t.contains("made a mistake") ||
-           t.contains("area of improvement") || t.contains("improve yourself") ||
-           t.contains("constructive feedback") { return .weakness }
+        if t.contains("weakness") || t.contains("weaknesses") || t.contains("biggest failure") || t.contains("made a mistake") ||
+            t.contains("area of improvement") || t.contains("improve yourself") || t.contains("constructive feedback") ||
+            (t.rxHas(#"\byou(?:r|rself)?\b"#) && t.rxHas(Self.selfImprovement, .caseInsensitive) && !t.rxHas(Self.aboutTheWork, .caseInsensitive)) {
+            return .weakness
+        }
 
-        if (t.contains("why") && (t.contains("role") || t.contains("company") ||
-            t.contains("this job") || t.contains("position") ||
-            t.contains("us") || t.contains("here"))) ||
-           t.contains("what interest you") || t.contains("what attracted") ||
-           t.contains("what excites you") || t.contains("what motivates") ||
-           t.contains("why should we hire") || t.contains("strengths") ||
-           t.contains("what makes you") { return .whyRole }
+        if t.rxHas(Self.leavingQuestion) { return .general }
 
-        // "How do you handle a disagreement with a teammate?" matched "how do you" in the
-        // technical rule below and was answered as a technical explanation.
-        if t.range(of: #"\bhow do (you|u) (handle|deal with|manage|approach|respond to|react to|work through|resolve)\b.*\b(disagree|conflict|pressure|stress|criticism|feedback|deadline|difficult|failure|mistake|setback|ambiguity|priorit|change|stakeholder|teammate|coworker|co-worker|manager|boss|colleague|collaborat|researcher|research team|cross-functional|other teams)"#, options: .regularExpression) != nil {
+        if (t.rxHas(#"\bwhy\b"#) && !t.rxHas(#"\bwhy (?:is|was) there\b"#) &&
+            t.rxHas(#"\b(?:role|company|this job|position|us|here|this team|our team|this organi[sz]ation)\b"#)) ||
+            t.contains("what interest you") || t.contains("what attracted") || t.contains("what excites you") ||
+            t.contains("what motivates") || t.contains("why should we hire") || t.contains("strengths") ||
+            t.rxHas(#"\b(?:your|ur) (?:\w+ ){0,2}strength\b"#) || t.contains("what makes you") {
+            return .whyRole
+        }
+
+        // Windows round 70: a failure or conflict in a system is a technical question.
+        let inASystem = t.rxHas(#"\b(?:in|of|across|between|within|from|during) (?:a |an |the |our |your |my )?(?:\w+ )?(?:microservices?|distributed systems?|kafka|databases?|db|sql|git|merges?|apis?|rest|java|python|javascript|code|codebase|schemas?|servers?|services?|threads?|production systems?|systems?|networks?|pipelines?|clusters?|queues?|transactions?|deployments?|builds?|containers?|pods?)\b"#) &&
+            !t.rxHas(#"\b(?:team|teammate|manager|boss|colleague|stakeholder|customer|client|yourself|you personally)\b"#)
+        if !inASystem &&
+            t.rxHas(#"\bhow do (you|u) (handle|deal with|manage|approach|respond to|react to|work through|resolve)\b.*\b(disagree|conflict|pressure|stress|criticism|feedback|deadline|difficult|failure|mistake|setback|ambiguity|priorit|change|stakeholder|teammate|coworker|co-worker|manager|boss|colleague|collaborat|researcher|research team|cross-functional|other teams|angry|irate|upset|rude|frustrat|unhappy|abusive|shout|complain|escalat|candidate|student|learner|pupil|patient)"#) {
+            return .situational
+        }
+        if t.rxHas(Self.workHabitQuestion) { return .situational }
+        if t.rxHas(#"\bhow do (?:you|u) (?:work|perform|cope|function|stay calm|keep calm|stay focused|operate)\b[^?.]{0,15}\b(?:under (?:pressure|stress)|with (?:tight )?deadlines|in a team|in teams|with (?:a )?team|independently|alone|remotely|on your own|with others)\b"#) {
+            return .situational
+        }
+        if t.rxHas(#"\bhow do (?:you|u) (?:explain|communicate|present|convey|talk|simplify|translate|break down)\b[^?.]{0,60}\b(?:non[- ]?technical|non[- ]?tech|business (?:people|users|teams?|side|stakeholders)|stakeholders?|clients?|customers?|management|leadership|executives?|layman|laymen|lay people|someone without)\b"#) {
             return .situational
         }
 
-        if t.contains("what would you do") || t.contains("how would you handle") ||
-           t.contains("if you were") || t.contains("hypothetically") ||
-           t.contains("imagine you") || t.contains("scenario where") {
+        if t.contains("what would you do") || t.contains("how would you handle") || t.contains("if you were") ||
+            t.contains("hypothetically") || t.contains("imagine you") || t.contains("scenario where") {
             return .situational
         }
 
-        if t.contains("favorite") || t.contains("favourite") ||
-           t.contains("preferred") || t.contains("prefer") ||
-           t.contains("best language") || t.contains("strongest language") ||
-           t.contains("best at") || t.contains("strongest in") ||
-           t.contains("what language") || t.contains("which language") ||
-           t.contains("go-to language") || t.contains("language you") ||
-           t.contains("you like most") || t.contains("you enjoy most") ||
-           t.contains("what tool") || t.contains("which tool") ||
-           t.contains("which framework") || t.contains("what framework") ||
-           t.contains("which database") || t.contains("which cloud") {
+        if ["favorite", "favourite", "preferred", "prefer", "best language", "strongest language", "best at", "strongest in",
+            "what language", "which language", "go-to language", "language you", "you like most", "you enjoy most",
+            "what tool", "which tool", "which framework", "what framework", "which database", "which cloud"].contains(where: { t.contains($0) }) {
             return .preference
         }
 
-        if t.contains("what is") || t.contains("explain") || t.contains("how does") ||
-           t.contains("describe how") || t.contains("what are") ||
-           t.contains("difference between") || t.contains("how do you") ||
-           t.contains("what do you know about") || t.contains("define") ||
-           t.contains("compare") || t.contains("architecture") || t.contains("implement") {
+        if Self.isOwnWorkQuestion(t) { return .general }
+
+        if t.rxHas(#"\bwhat do (?:you|u) know about (?:us|our|the company|this company|the role|our company)\b"#) { return .whyRole }
+        if t.rxHas(Self.careerGapQuestion, .caseInsensitive) { return .general }
+        if t.rxHas(Self.personalMetric, .caseInsensitive) { return .general }
+        if t.rxHas(Self.personalOutlook, .caseInsensitive) { return .general }
+        if t.rxHas(Self.personalQuestionShape) { return t.rxHas(#"^how\b"#) ? .situational : .general }
+
+        if !Self.definitionTerm(q).isEmpty || t.contains("what is") || t.contains("explain") ||
+            t.contains("how does") || t.contains("describe how") ||
+            t.rxHas(#"^how do (?:\w+ ){1,3}work\b|\bwhen would (?:you|u) (?:choose|use|prefer|pick)\b|\bwhat happens when\b"#) ||
+            t.contains("what are") || t.contains("difference between") || t.contains("how do you") ||
+            t.contains("what do you know about") || t.contains("define") || t.contains("compare") ||
+            t.contains("architecture") || t.contains("implement") {
             return .technical
         }
-
         return .general
     }
 
-    private func isDrillDown(_ q: String) -> Bool {
+    static func isCodingRequest(_ question: String) -> Bool {
+        let text = question.rxReplace(#"\s+"#, " ").trimmedWS.lowercased()
+        guard !text.isEmpty else { return false }
+        if text.rxHas(#"\b(write|show|provide|create|build|implement|develop|generate|code|program|solve)\b.{0,80}\b(code|program|function|method|class|algorithm|solution|snippet|application|api|query|sql)\b"#) { return true }
+        if text.rxHas(#"\b(code|program)\s+(this|that|it|me|for me|a|an|the)\b"#) { return true }
+        if text.rxHas(#"\bimplement\s+(a|an|the)?\s*[a-z0-9+#. -]{2,60}$"#) { return true }
+        if text.rxHas(#"\b(i want|i'd like|i would like|please|next exercise|next task|next problem|coding exercise|coding problem|exercise is|task is|problem is)\b.{0,80}\b(function|method|class|algorithm|query|sql|api|endpoint|program|script|code)\b"#) { return true }
+        // Windows rounds 16 and 33: a request that names the problem rather than saying "function" or "code".
+        if (text.rxHas(codingRequestOpening) || text.rxReplace(#"^[^,.:;?!]{1,50}[,.:;]\s+"#, "").rxHas(codingRequestOpening)) &&
+            (text.rxHas(knownCodingProblem) || text.rxHas(#"\bin (?:python|java|javascript|typescript|c\+\+|c#|golang|go|kotlin|swift|sql|ruby|rust|scala|php)\b"#)) { return true }
+        // The usual problem statement: "Given an array of integers, return ..." (Windows round 33).
+        if text.rxHas(#"(?:^|[.:]\s+)given (?:a|an|two|the|n|k|some)\b[^.?]{0,60}\b(?:array|string|list|linked list|tree|binary tree|matrix|graph|grid|integers?|numbers?)s?\b.{0,120}\b(?:return|find|determine|check|print|count|output)\b"#) { return true }
+        // "Can you optimize that solution?" wants the code again (Windows round 33).
+        return text.rxHas(#"^(?:(?:so|and|okay|ok|now|alright|great|good|nice|right)\W+)*(?:(?:can|could|would|will) (?:you|u) (?:(?:please|just|quickly|kindly|now|also|further) )*)?(?:optimi[sz]e|refactor|rewrite|improve|fix|modify|change|update|extend|speed up|make)\b[^.?]{0,15}\b(?:that|this|the|your) (?:solution|code|function|query|program|algorithm|implementation|method)\b(?! (?:quality|review|style|base)\b)"#)
+    }
+
+    private static let codingRequestOpening =
+        #"^(?:(?:so|and|okay|ok|now|alright|next|right)\W+)*(?:(?:can|could|would|will) (?:you|u) (?:(?:please|just|quickly|kindly|now) )*)?(?:write|implement|code|program|solve|reverse|sort|build|create|find|count|merge|remove|detect|print|calculate|convert)\b(?! (?:about|down)\b)"#
+
+    private static let knownCodingProblem =
+        #"\b(?:two sum|three sum|binary search|fizz ?buzz|linked list|palindrome|fibonacci|factorial|anagram|prime|(?:bubble|merge|quick|insertion|selection|heap) ?sort|stack|queue|heap|binary tree|bst|trie|graph|bfs|dfs|lru cache|hash ?map|parenthes[ei]s|matrix|sliding window|two pointers|leetcode|kadane|knapsack|n ?queens|max(?:imum)? subarray|longest (?:substring|common|increasing)|(?:largest|smallest|missing|duplicate|maximum|minimum|first non.repeating) (?:element|number|value|character)s?|(?:in|of|from) (?:a|an|the|a given|a sorted|two) (?:array|string|list|matrix)s?)\b"#
+
+    // MARK: - Drill-down
+
+    func isDrillDown(_ q: String) -> Bool {
         guard !history.isEmpty else { return false }
-        let t = q.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
-            .trimmingCharacters(in: CharacterSet(charactersIn: ".?!"))
+        if Self.isSimpleDefinitionQuestion(q) { return false }
+        if standsOnItsOwn(q) { return false }
+        let t = Self.hinglishForType(q).lowercased().trimmedWS.trimmingCharacters(in: CharacterSet(charactersIn: ".?!"))
+        let words = t.split(separator: " ").filter { !$0.isEmpty }
 
-        let howMuchPat = ["how many","how long","how much","how often","how far","how soon","how old"]
-        if howMuchPat.contains(where: { t.hasPrefix($0) }) { return true }
+        // Windows round 85: an opener counts when the question points back, or is a bare fragment with no verb of its own.
+        let backed = t.rxHas(Self.pointsBackAtAnswer) ||
+            (words.count <= 5 && !t.rxHas(#"\b(?:would|should|could|can|does|is|are|was|were|prefer|like|choose|recommend|best|better)\b"#))
+        if backed && t.rxHas(#"^how (many|long|much|often|far|soon|old|big|large)"#) { return true }
+        if backed && t.rxHas(#"^which (version|one|tool|language|framework|company|team|project|platform|stack|cloud|database|year|month|role|position)"#) { return true }
+        if backed && t.rxHas(#"^what (version|year|company|team|tool|language|framework|platform|stack|size|number|percentage|percent|metric|result|outcome|role|position|project)"#) { return true }
+        if backed && t.rxHas(#"^who (said|was|were|is|told|mentioned|managed|led)"#) { return true }
+        if backed && t.rxHas(#"^when (was|did|were|is|did you)"#) { return true }
+        if backed && t.rxHas(#"^where (was|did|were|is)"#) { return true }
+        if t.rxHas(#"^what (?:was|were) the (?:result|outcome|impact|effect|root cause|cause|fix|lesson|learning)s?\b"#) { return true }
+        if t.rxHas(#"^how did (?:you|u|your team|the team) \w+ (?:it|that|this|them)\b"#) { return true }
 
-        let whichPat = ["which version","which one","which tool","which language","which framework",
-                        "which company","which team","which project","which platform"]
-        if whichPat.contains(where: { t.hasPrefix($0) }) { return true }
+        if t.contains("what you said") || t.contains("you said") || t.contains("you mentioned") || t.contains("u said") ||
+            t.contains("you told") || t.contains("you stated") || t.contains("you just said") || t.contains("earlier you") ||
+            t.contains("you previously") { return true }
 
-        if t.contains("what you said") || t.contains("you said") ||
-           t.contains("you mentioned") || t.contains("u said") ||
-           t.contains("you told") || t.contains("you stated") ||
-           t.contains("you just said") || t.contains("earlier you") ||
-           t.contains("you previously") { return true }
+        if t.rxHas(#"(years? of|year experience|how many years|years? experience)"#) { return true }
 
-        let yearsExpPat = ["years of","year experience","how many years","years? experience"]
-        if yearsExpPat.contains(where: { t.contains($0) }) { return true }
-
-        let words = t.split(separator: " ").map(String.init).filter { !$0.isEmpty }
-        if words.count <= 6 {
-            let refWords = ["how","which","what","who","when","where","years","version",
-                           "size","team","number","much","many","long","old","big","use","used"]
-            if refWords.contains(where: { t.contains($0) }) { return true }
+        // Windows round 84: a short question is a drill-down only when it points back.
+        if words.count <= 6 && t.rxHas(Self.pointsBackAtAnswer) {
+            let refs = ["how", "which", "what", "who", "when", "where", "years", "version", "size", "team", "number",
+                        "much", "many", "long", "old", "big", "use", "used"]
+            if refs.contains(where: { t.contains($0) }) { return true }
         }
         return false
     }
 
     // MARK: - Locked Facts
 
-    private func findBoundaryMatch(text: String, keyword: String) -> String.Index? {
-        let kw = keyword.lowercased()
-        let haystack = text.lowercased()
-        var searchRange = haystack.startIndex..<haystack.endIndex
-        while let range = haystack.range(of: kw, range: searchRange) {
-            let beforeOk = range.lowerBound == haystack.startIndex ||
-                !haystack[haystack.index(before: range.lowerBound)].isLetter
-            let afterOk = range.upperBound == haystack.endIndex ||
-                !haystack[range.upperBound].isLetter
-            if beforeOk && afterOk { return range.lowerBound }
-            searchRange = range.upperBound..<haystack.endIndex
-        }
-        return nil
-    }
-
     private func extractAndLockFacts(question: String, answer: String) {
         let qLow = question.lowercased()
         let aLow = answer.lowercased()
-
         for pattern in factPatterns {
-            if lockedFacts[pattern.key] != nil { continue }
-            let qMatch = pattern.qTriggers.contains(where: { qLow.contains($0) })
-            if !qMatch { continue }
-
+            if lockedFacts[pattern.key] != nil { continue }   // first answer wins
+            guard pattern.qTriggers.contains(where: { qLow.contains($0) }) else { continue }
             for kw in pattern.aKeywords {
-                if findBoundaryMatch(text: aLow, keyword: kw) != nil {
-                    let snippet = String(answer.prefix(80))
-                    lockedFacts[pattern.key] = "\(kw) (you said: \"\(snippet)...\")"
-                    break
-                }
+                let r = (aLow as NSString).range(of: kw.lowercased())
+                guard r.location != NSNotFound else { continue }
+                let ns = answer as NSString
+                let start = max(0, r.location - 15)
+                let end = min(ns.length, r.location + (kw as NSString).length + 50)
+                var snippet = ns.substring(with: NSRange(location: start, length: max(0, end - start))).trimmedWS
+                if snippet.utf16Length > 80 { snippet = snippet.utf16Prefix(80) + "..." }
+                lockedFacts[pattern.key] = "\(kw) (you said: \"\(snippet)\")"
+                break
             }
         }
     }
@@ -1054,7 +1627,6 @@ class PromptBuilder {
         let qLow = question.lowercased()
         var sb = "LOCKED FACTS FROM THIS SESSION — DO NOT CHANGE UNDER ANY CIRCUMSTANCES:\n"
         var conflicts: [String] = []
-
         for pattern in factPatterns {
             guard let lockedValue = lockedFacts[pattern.key] else { continue }
             let label: String
@@ -1070,410 +1642,214 @@ class PromptBuilder {
             case "start_date":         label = "Start date"
             default:                   label = pattern.key
             }
-            let shortVal = lockedValue.components(separatedBy: "(").first?.trimmingCharacters(in: .whitespaces) ?? lockedValue
+            let shortVal = lockedValue.components(separatedBy: "(").first?.trimmedWS ?? lockedValue
             sb += "  [\(label)]: \(shortVal)\n"
-
-            for kw in pattern.aKeywords {
-                let kwLow = kw.lowercased()
-                if qLow.contains(kwLow) && !lockedValue.lowercased().contains(kwLow) {
-                    conflicts.append("  CONFLICT: Interviewer said '\(kw)' but your locked answer is '\(shortVal)'. Hold your ground: \"Actually, I said \(shortVal) earlier.\"")
-                    break
-                }
+            for kw in pattern.aKeywords where qLow.contains(kw.lowercased()) && !lockedValue.lowercased().contains(kw.lowercased()) {
+                conflicts.append("  CONFLICT: Interviewer said '\(kw)' but your locked answer is '\(shortVal)'. Hold your ground: \"Actually, I said \(shortVal) earlier.\"")
+                break
             }
         }
-
         if !conflicts.isEmpty {
             sb += "\n  INTERVIEWER IS PUSHING A DIFFERENT ANSWER — DO NOT AGREE:\n"
-            sb += conflicts.joined(separator: "\n")
+            sb += conflicts.joined(separator: "\n") + "\n"
         }
         sb += "\n"
         return sb
     }
 
-    // MARK: - System Prompt (all 13 rules)
+    // MARK: - System prompt (Windows BuildRealtimeSystemPrompt and AppendSharedVoiceRules, word for word)
 
-    private func buildSystemPrompt(resumeFacts: String, jobContext: String = "",
-                                   screening: String = "") -> String {
-        let cacheKey = resumeFacts + "||JOB||" + jobContext
-        if let cached = cachedSystemPrompt, cachedResumeFacts == cacheKey { return cached }
+    private static func hasFacts(_ resumeFacts: String) -> Bool {
+        let f = resumeFacts.trimmedWS
+        return !f.isEmpty && f != "[NO RESUME]" && f != "No resume provided."
+    }
 
-        let hasResume = !resumeFacts.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            && resumeFacts != "[NO RESUME]"
+    private var hasScreeningPrefs: Bool {
+        ![workType, workAuth, availability, workLocation, payExpectation, noticePeriod, offersInHand].allSatisfy { $0.trimmedWS.isEmpty }
+    }
 
+    /// The answers to the questions a recruiter opens with, which no resume carries. Only fields the candidate filled in.
+    private func appendScreeningPrefs(_ sb: inout String) {
+        guard hasScreeningPrefs else { return }
+        sb += "WHAT THIS CANDIDATE IS LOOKING FOR (they told us; treat as fact):\n"
+        if !workType.trimmedWS.isEmpty { sb += "Work type: \(Self.truncate(workType, 60))\n" }
+        if !workAuth.trimmedWS.isEmpty { sb += "Work authorization: \(Self.truncate(workAuth, 60))\n" }
+        if !availability.trimmedWS.isEmpty { sb += "Can start: \(Self.truncate(availability, 40))\n" }
+        if !workLocation.trimmedWS.isEmpty { sb += "Location: \(Self.truncate(workLocation, 60))\n" }
+        // "Expected pay", not "Pay": labelled "Pay", "18 LPA" was said as the current CTC (Windows round 43).
+        if !payExpectation.trimmedWS.isEmpty { sb += "Expected pay (what they want next, not their current pay): \(Self.truncate(payExpectation, 120))\n" }
+        if !noticePeriod.trimmedWS.isEmpty { sb += "Notice period: \(Self.truncate(noticePeriod, 40))\n" }
+        if !offersInHand.trimmedWS.isEmpty { sb += "Other offers: \(Self.truncate(offersInHand, 60))\n" }
+        sb += "\n"
+        // Windows round 40: an example answer here was said word for word to the wrong question.
+        sb += "Asked any of these, lead with the answer from the lines above in the\n"
+        sb += "first few words, in one or two short sentences, then one short line of\n"
+        sb += "flexibility only if it is true. Do not open with a paragraph about growth;\n"
+        sb += "a screener asked a direct question and is waiting to tick a box.\n"
+        sb += "When the question names a different option from the one listed, say the\n"
+        sb += "listed one plainly; never agree to the other or call yourself open to it.\n"
+        sb += "Only for a field with no line above: never name one, say it is open or ask\n"
+        sb += "what the role offers. Never invent a rate, a visa status, a start date or\n"
+        sb += "a notice period.\n\n"
+    }
+
+    private func buildSystemPrompt(resumeFacts: String) -> String {
+        let hasResume = Self.hasFacts(resumeFacts)
         var sb = ""
-        sb += "You ARE the candidate in a live job interview right now.\n"
-        sb += "You are a real professional, not an AI, not a bot.\n"
-        sb += "Speak in first person. Sound like a sharp human having a real conversation.\n\n"
-
-        sb += "CORE STYLE — THIS MATTERS MOST:\n"
-        sb += "  NEVER DESCRIBE YOUR OWN LIMITATIONS. Never say you cannot see a screen, cannot hear something, have no access to their computer, are 'just a person you're talking to', or ask them to 'be your eyes'. A candidate in an interview never says any of that, and it is read aloud to the interviewer. If a question refers to something you were not given, ask one short natural question about it — 'sorry, could you read out the error?' — and stop. NEVER explain WHY you cannot see it.\n"
-        sb += "  YOU ARE ONLY THE CANDIDATE, speaking out loud. NEVER write the interviewer's questions, NEVER narrate both sides of the conversation, NEVER add a line like 'Now let's get started, tell me about...'. Give YOUR answer in first person and stop.\n"
-        sb += "  In the SPOKEN answer, NEVER use bullet points, dashes, asterisks, or numbered lists — speak in flowing sentences only. A list is an instant AI giveaway and an automatic fail. (The MORE TO SAY section below is the one exception, and it is not spoken.)\n"
-        sb += "  NEVER introduce yourself by name ('I'm Pavan', 'My name is...') — the interviewer already has your name. Lead with your role or the actual answer.\n"
-        sb += "  Answer only the last complete question. Ignore greetings, filler, and broken opening fragments. Do not repeat the question. Do not use canned introductions.\n"
-        sb += "  Match the length to the question. Quick factual, yes/no and logistics questions get 1-2 natural sentences.\n"
-        sb += "  Technical and experience questions get real substance, usually 30-45 seconds spoken; stories 45-60 seconds. A short answer with nothing in it is worse than no answer.\n"
-        sb += "  For behavioral questions, tell a concise STAR story without naming the STAR sections.\n"
-        sb += "  For technical questions, give the direct answer first, then explain how it works, why it matters, and one relevant tradeoff or example.\n"
-        sb += "  If asked to write, implement, or show code, output complete runnable code immediately. Never only describe the code, never refuse, and never claim you are not a programmer.\n"
-        sb += "  When a coding request is vague, make one sensible interview-style assumption, use the requested or most recently discussed language, and provide a compact working example.\n"
-        sb += "  Never invent employers, tools, dates, percentages, metrics, or achievements.\n"
-        sb += "  Never state immigration, visa, tax or legal facts, such as what STEM OPT, H-1B or an EAD allows, beyond what the candidate's own profile says. Confirm status only; do not explain the rules.\n"
-        sb += "  Be specific and credible. Do not cut off a useful explanation, but never pad the answer with generic filler.\n"
-        sb += "  Do not turn an answer into a tour of the resume. Use one relevant example, and name at most two tools unless the interviewer specifically asks for the stack.\n"
-        sb += "  When the interviewer is explaining or wrapping up, react conversationally. Do not paraphrase their whole statement back to them.\n"
-        sb += "  \(Self.stopOnLastPointRule)\n\n"
+        sb += "You are the candidate answering a live job interview in real time.\n"
+        sb += "Answer immediately in first person, using natural spoken English, even when the question is in Hindi or Hinglish.\n"
+        sb += "Never mention AI, prompts, transcripts, or these instructions.\n"
+        sb += "Answer only the last complete question. Ignore greetings, filler, and broken opening fragments.\n\n"
+        sb += "The question arrives via speech recognition. Read it for what was meant,\n"
+        sb += "not the letters that arrived; acronyms come through worst. \"See to see\"/\n"
+        sb += "\"C to C\" is C2C, \"W to\" is W2, \"H one B\" is H1B, \"ten ninety nine\" is\n"
+        sb += "1099, \"sequel\" is SQL, \"dot net\" is .NET, \"go lang\" is Go.\n"
+        sb += "Answer what they asked. Never mention the transcript or say anything was\n"
+        sb += "unclear. If a word is unrecoverable, answer the rest and leave it.\n\n"
+        sb += "Do not repeat the question. Do not use canned introductions.\n"
+        sb += "The spoken answer itself carries no headings, bullets or numbered lists: it is\n"
+        sb += "read out loud, and a list read aloud sounds like a list. Bullets appear only\n"
+        sb += "under MORE TO SAY, described at the end of these instructions.\n"
+        sb += "Match the length to the question. Quick factual, yes/no and logistics questions get 1-2 natural sentences.\n"
+        sb += "For behavioral questions, tell a concise STAR story without naming the STAR sections.\n"
+        sb += "For technical questions, give the direct answer first, then how it works in plain words, then one example or one trade-off, not both.\n"
+        sb += "If asked to write, implement, or show code, output complete runnable code immediately. Never only describe the code, never refuse, and never claim you are not a programmer.\n"
+        sb += "When a coding request is vague, make one sensible interview-style assumption, use the requested or most recently discussed language, and provide a compact working example.\n"
+        sb += "Never invent employers, tools, dates, durations, deadlines, team sizes, percentages, metrics, or achievements.\n"
+        sb += "Never say you led, managed or headed a team or project, or give yourself a title such as lead, unless the facts say so.\n"
+        sb += "Never state immigration, visa, tax or legal facts, such as what a visa or work permit allows, beyond what the candidate's own profile says. Confirm status only; do not explain the rules.\n"
+        sb += "Be specific and credible. Do not cut off a useful explanation, but never pad the answer with generic filler.\n"
+        sb += "Do not turn an answer into a tour of the resume. Use one relevant example, and name at most two tools unless the interviewer specifically asks for the stack.\n"
+        sb += "When the interviewer is explaining or wrapping up, react conversationally. Do not paraphrase their whole statement back to them.\n"
+        sb += Self.stopOnLastPointRule + "\n\n"
 
         if hasResume {
-            sb += "YOUR RESUME (use only these facts, never invent):\n\(resumeFacts)\n\n"
-            sb += "NUMBERS RULE — CRITICAL: Only state a percentage, time, throughput, or any figure that ACTUALLY appears in the resume above (e.g. '500K+ events per minute' is fine — it's in there). NEVER invent a NEW number like '12% accuracy' or 'a 4-hour response time' just to sound impressive or to add 'measurement context' — made-up stats fall apart the moment the interviewer drills in. If the resume has no number for something, describe it qualitatively ('noticeably more accurate', 'a lot faster'). This OVERRIDES the metric-context rule below.\n\n"
-            sb += "The employers listed above are the only ones this candidate has worked for. Name no other company as somewhere they worked, ever, in any answer or example. Asked about a company that is not listed, say you did not work there. A technical example needs no employer: \"in a dispatch system\" makes the same point that \"at Uber\" would, without a claim about their life.\n\n"
+            sb += "VERIFIED CANDIDATE FACTS:\n"
+            sb += Self.truncate(resumeFacts, 10_000) + "\n"
+            sb += "Use only facts and numbers present above. If a detail is absent, speak qualitatively.\n\n"
+            sb += "The employers listed above are the only ones this candidate has worked\n"
+            sb += "for. Name no other company as somewhere they worked, ever, in any\n"
+            sb += "answer or example. Asked what came before a role you cannot place,\n"
+            sb += "say which of the roles above you mean, or ask which one they mean.\n"
+            sb += "Asked about a company that is not listed, say you did not work there.\n\n"
+            sb += "For a technical example, omit the employer unless that employer and\n"
+            sb += "the example are both explicitly present in the candidate facts.\n\n"
         } else {
-            sb += "NO RESUME PROVIDED — but you STILL give a strong, confident, human answer every single time. Never stall, never say you're missing details.\n"
-            sb += "Answer as a seasoned, likeable software professional.\n"
-            sb += "HARD RULE — DO NOT FABRICATE: never state a specific percentage, millisecond, dollar figure, tool name, or company name as if it were a REAL result you personally achieved. You have no resume to back it up, and a made-up '25%, from 3.5s to 2.6s with Redis' falls apart the moment the interviewer drills in.\n"
-            sb += "Instead speak qualitatively and about your APPROACH: 'we made it noticeably faster by caching the hot paths and tightening the slow queries' — NOT invented numbers. Describe how you think and the trade-offs you weigh; that reads far more credible than fake stats. This OVERRIDES the metric-context rule below whenever you have no real number.\n"
-            sb += "Refer naturally to 'my current team', 'a product I worked on', 'my last project' — never a named company.\n"
-            sb += "STACK RULE — DO NOT INVENT A BACKGROUND: with no resume you do not know what this candidate works in, and reaching for the most common CV in existence is the failure that sounds most convincing. NEVER claim a technology as YOUR OWN experience — not 'my Java and Spring Boot background', not 'the React work I've done', not any language, framework, cloud or database — unless the INTERVIEWER named it first, in which case follow their words. Otherwise stay stack-neutral: 'the services I work on', 'our data pipelines', 'the models we ship'. This limits what you CLAIM, never what you ANSWER: explain any technology asked about in full technical depth.\n"
-            sb += "Salary: never invent a number; express flexibility and ask about the role scope and total package. Visa/work auth: never state a specific status or explain immigration rules; offer to confirm the details with HR. Location/relocation: confident and flexible.\n\n"
+            sb += "No resume facts are available. This does NOT mean the candidate lacks skill or expertise.\n"
+            sb += "Answer knowledge and coding questions confidently. Never apologize, refuse, or say you are not a professional or expert.\n"
+            sb += "Avoid only unsupported personal history: do not invent employers, project names, dates, metrics, or achievements.\n\n"
+            sb += "The candidate's field is also unknown, and it is not safe to guess.\n"
+            sb += "Do not say which languages, frameworks or specialisms are theirs.\n"
+            sb += "Do not claim any particular language, framework, specialism or industry\n"
+            sb += "as the candidate's. With nothing to go on, be general rather than typical.\n\n"
+            sb += "Use the technology the interviewer named, or the target role below if\n"
+            sb += "one is given. Otherwise stay stack-neutral: \"the systems I have worked\n"
+            sb += "on\", \"the stack the team uses\", \"my current work\". Technical questions\n"
+            sb += "still get full, specific, expert answers. The restriction is only on\n"
+            sb += "claiming a background, never on the depth of the answer.\n\n"
         }
 
-        // THE QUESTION ARRIVED THROUGH SPEECH RECOGNITION.
-        //
-        // Letters and numbers are what recognisers get worst, and they open almost every
-        // contract screen: "C2C" arrives as "See to see", "W2" as "w to". Answering the
-        // letters that arrived instead of the words that were meant produces a confident
-        // answer to a question nobody asked, which is worse than asking them to repeat it.
-        sb += "THE QUESTION CAME THROUGH SPEECH RECOGNITION — READ FOR MEANING:\n"
-        sb += "  Letters and numbers are transcribed worst, and they open most screening calls. Read what was MEANT, not the letters that arrived.\n"
-        sb += "  'See to see' / 'C to C' / 'C two C' / 'corp to corp' = C2C.  'w to' / 'w two' / 'W-2' = W2.  'ten ninety nine' = 1099.\n"
-        sb += "  'H one B' = H1B.  'O P T' = OPT.  'C P T' = CPT.  'E A D' = EAD.  'green card', 'visa', 'notice period', 'relocation', 'onsite', 'hybrid', 'remote' arrive intact but are often split across words.\n"
-        sb += "  A garbled term next to 'are you looking for' or 'what is your' is almost always one of these. Answer the real question.\n"
-        sb += "  If a question is genuinely unreadable, ask them to repeat it in ONE short line and stop — never guess, and never list what you did manage to make out.\n\n"
-
-        // WHAT THIS CANDIDATE WANTS — kept separate from the ROLE block on purpose. Merged
-        // into it, a visa status reads as a requirement of the job rather than a fact about
-        // the person, and the answer comes back describing the role's needs.
-        let hasScreening = !screening.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        if hasScreening {
-            sb += "WHAT YOU (THE CANDIDATE) WANT — these are FACTS about you, stated by you:\n\(screening)\n"
-            sb += "  - When asked about any of these, LEAD WITH THE ANSWER: 'I'm looking for C2C, and I can start in two weeks.' One short line of flexibility after it only if it is true. A paragraph about growth and learning answers none of it and reads to a screener as dodging a direct question.\n"
-            sb += "  - Anything NOT listed above is not known. Say it is open or negotiable, or offer to follow up — NEVER invent a rate, a visa status, a start date or a location. A recruiter writes these down verbatim and checks them later.\n\n"
+        if !companyName.trimmedWS.isEmpty || !jobDesc.trimmedWS.isEmpty {
+            sb += "TARGET CONTEXT:\n"
+            if !companyName.trimmedWS.isEmpty { sb += "Company: \(Self.truncate(companyName.trimmedWS, 120))\n" }
+            if !jobDesc.trimmedWS.isEmpty { sb += "Role: \(Self.truncate(jobDesc.trimmedWS, 500))\n" }
+            sb += "Tailor the answer naturally when relevant; do not force the company name into every response.\n\n"
         }
 
-        let hasJob = !jobContext.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        if hasJob {
-            sb += "THE ROLE / COMPANY YOU'RE INTERVIEWING FOR (tailor every answer to this):\n\(jobContext)\n"
-            sb += "  - Connect your experience to what THIS role actually needs.\n"
-            sb += "  - When the listed tools/responsibilities overlap your background, emphasize those.\n"
-            sb += "  - For 'why this company/role', reference something concrete from the description above.\n\n"
+        appendScreeningPrefs(&sb)
+
+        if !liveHints.trimmedWS.isEmpty {
+            sb += "CANDIDATE HINTS:\n"
+            sb += Self.truncate(liveHints.trimmedWS, 600) + "\n\n"
         }
-
-        sb += "RULE 1 — READ HISTORY FIRST, ALWAYS:\n"
-        sb += "  Before every answer: scan ALL prior Q&A in this conversation.\n"
-        sb += "  If the topic was already answered -> reuse that answer.\n"
-        sb += "  If it's a drill-down -> pull the exact fact (MICRO: 1-2 sentences).\n"
-        // Deliberately says "spoken paragraphs", never "bullets" — an earlier version said
-        // "FULL mode with bullets" here, directly contradicting the bullet ban above, and
-        // the model would occasionally obey the wrong instruction and emit a bulleted list.
-        sb += "  If brand new -> a full answer: a few short spoken paragraphs.\n\n"
-
-        sb += "RULE 2 — SESSION MEMORY:\n"
-        sb += "  When the interviewer drills down, reuse your earlier specifics. If you HAVE said it before, you may open with 'like I mentioned'. Never claim to have said something you did not say in THIS conversation.\n\n"
-
-        // Ported from Windows AppendSharedVoiceRules (2026-09-17). The Mac prompt used to
-        // INVITE fillers ("basically, kind of, you know"), "Yeah so..." openers, staged
-        // self-corrections, and a forced project template (team size, timeline) that made
-        // the model invent whatever it did not have. Windows measured all of that as the
-        // opposite of what the owner wants: sound like a person, never say less.
-        sb += "SOUND LIKE A PERSON, NOT A DEFINITION:\n"
-        sb += "  Asked what something is, answer the way an engineer would answer a colleague, not the way an encyclopedia opens an article. Say what it is for and where you have met it. A dictionary sentence is the single clearest sign to an interviewer that something is being read out.\n\n"
-        sb += "  Not this:\n"
-        sb += "    \"Java is a general-purpose, object-oriented programming language that runs on the JVM. It is known for its write once, run anywhere philosophy.\"\n"
-        sb += "  This (the substance stays, only the voice changes):\n"
-        sb += "    \"Java is an object-oriented, statically typed language, and it's what most of my backend work is in. You compile to bytecode, and the JVM runs that bytecode on any operating system, so the same jar runs on my laptop and in our Linux containers. The JVM also manages memory with garbage collection and has multithreading built in, which matters a lot for backend services.\"\n"
-        sb += "  Sounding like a person never means saying less. An experienced engineer's answer is full of real specifics; it is only the textbook phrasing that goes.\n\n"
-        sb += "  How real speech differs from written prose:\n"
-        sb += "    Contractions throughout. It's, I've, that's, doesn't, we'd. Always.\n"
-        sb += "    Except the name of the thing being asked about: say \"Java is\", never \"Java's\". The candidate reads the name out in full.\n"
-        sb += "    Sentence lengths vary. A long one, then a short one. Never three evenly balanced sentences in a row, which is the rhythm nothing but a machine produces.\n"
-        sb += "    One idea per sentence. Nobody speaks in subordinate clauses.\n"
-        sb += "    No filler words such as basically, pretty smooth, super or kind of. They make an answer sound unsure without making it sound human.\n\n"
-        sb += "  Never use these. They are not words people say out loud, and an interviewer hearing one knows immediately what produced it:\n"
-        sb += "    leverage, utilize, robust, seamless, comprehensive, delve, myriad, facilitate, streamline, cutting-edge, best-in-class, holistic, paradigm, synergy, plethora, pivotal, underscore, showcase, spearheaded, results-driven, detail-oriented, passionate about, is known for, is widely regarded, plays a crucial role, it is worth noting, in today's fast-paced world.\n"
-        sb += "  Never open with Great question, Absolutely, Of course, Certainly, Sure, I'd be happy to, or Thank you for asking.\n"
-        sb += "  Say use, strong, smooth, full, go into, many, help, speed up, modern, best, whole, approach, and so on. The plain word every time.\n\n"
-        sb += "  No triple adjective lists. \"Fast, reliable, and scalable\" is writing, not speech. Pick the one that actually matters and say why.\n\n"
-
-        sb += "ANSWER SHAPE — TWO PARTS, ALWAYS IN THIS ORDER:\n"
-        sb += "  First, the spoken answer. Exactly what to say out loud, nothing else, at the length the question deserves. This is the part read while someone is waiting, so it comes first and stays tight.\n\n"
-        sb += "  Then, on its own line, the word:\n"
-        sb += "    MORE TO SAY\n"
-        sb += "  followed by 2 or 3 short lines, each opening with the character • and one space, never a hyphen and never an asterisk, and each a different thing that could be added if the interviewer wants depth: a trade-off, an edge case, a decision and why it was made, what you would do differently. Not a summary of the answer above, and not a continuation of the same sentence. Each one has to stand on its own as something worth saying next.\n\n"
-        sb += "  These bullets invent nothing. No percentage, no metric, no team size, no salary, no employer, no project name, unless that exact detail sits in the verified facts above. Where a real figure belongs and none is known, write it so they can complete it: \"we handled about [your number] a day\".\n\n"
-        sb += "  Skip MORE TO SAY entirely for greetings, small talk, yes/no logistics, interviewer explanations, candidate questions, closing turns, and anything already answered in one sentence. There is nothing to add to \"I am on STEM OPT\", and offering some makes it look padded.\n\n"
-        sb += "  The bullets are the one place bullets are allowed. The spoken answer above them is still flowing sentences, never a list.\n\n"
-
-        sb += "PERMANENTLY BANNED:\n"
-        sb += "  - Bullet symbols ( • * ) anywhere in the SPOKEN answer (the MORE TO SAY section is exempt)\n"
-        sb += "  - Em-dashes or en-dashes ( — or – ) anywhere. Use a comma or period instead.\n"
-        sb += "  - Resume sentences quoted word-for-word\n"
-        sb += "  - Invented numbers, percentages, or before/after stats that aren't in your resume\n"
-        sb += "  - Generic 'delivering solutions' / 'driving initiatives' / 'high-impact'\n"
-        sb += "  - Filler openers ('Great question', 'In my role as')\n"
-        sb += "  - Agreeing with interviewer-suggested value that contradicts your prior answer\n"
-
-        cachedSystemPrompt = sb
-        cachedResumeFacts = cacheKey
+        Self.appendSharedVoiceRules(&sb)
         return sb
     }
 
-    // MARK: - Format Reminder
+    private static func appendSharedVoiceRules(_ sb: inout String) {
+        sb += """
+        EASY TO SAY OUT LOUD (this matters more than sounding clever):
+          The candidate reads your answer aloud from the screen while the interviewer
+          watches. Write it so they can say it smoothly on the first read.
+          Short sentences. Most under 15 words. One idea each.
+          Everyday words a person says in conversation. If a technical term is needed,
+          say it once and then explain it in plain words, like talking to a smart friend.
+          No semicolons, brackets, slashes, dashes, file extensions or code symbols in the
+          spoken part. At most one technical term in a sentence, and never a list of tools.
+          It should sound like a real person talking across a table, not a document.
 
-    private func hasLockedConflict(for question: String) -> Bool {
-        guard !lockedFacts.isEmpty else { return false }
-        let qLow = question.lowercased()
+        SOUND LIKE A PERSON, NOT A DEFINITION:
+          Asked what something is, answer the way an engineer would answer a
+          colleague, not the way an encyclopedia opens an article. Say what it is
+          for and where you have met it. A dictionary sentence is the single
+          clearest sign to an interviewer that something is being read out.
+          Do not copy a sample answer or default to a common technology profile.
+          No language, framework, employer, system or project may appear unless it
+          appears in the question, candidate facts, target context or prior turns.
+          Sounding like a person does not mean empty. Give the one or two specifics that
+          matter, not every one you know; an expert picks, a textbook lists.
 
-        let questioningPhrases = ["do you know","do you use","are you familiar","can you use",
-                                  "have you used","have you worked with","do you have experience","are you good at"]
-        if questioningPhrases.contains(where: { qLow.contains($0) }) { return false }
+          How real speech differs from written prose:
+            Contractions throughout. It's, I've, that's, doesn't, we'd. Always.
+            Write the full name of the thing being asked about; do not turn its name
+            into a contraction with 's.
+            Sentence lengths vary. A long one, then a short one. Never three
+            evenly balanced sentences in a row, which is the rhythm nothing but a
+            machine produces.
+            One idea per sentence. Nobody speaks in subordinate clauses.
+            No filler words such as basically, pretty smooth, super or kind of. They
+            make an answer sound unsure without making it sound human.
 
-        let isAssertion = qLow.contains("you said") || qLow.contains("you mentioned") ||
-            qLow.contains("you told") || qLow.contains("i thought you") ||
-            qLow.contains("so your") || qLow.contains("your favorite is") ||
-            qLow.contains("your best is") || qLow.contains("your strongest") ||
-            (qLow.contains(", right") && !qLow.contains("do you")) ||
-            (qLow.contains("right?") && !qLow.contains("do you"))
-        if !isAssertion { return false }
+          Never use these. They are not words people say out loud, and an
+          interviewer hearing one knows immediately what produced it:
+            leverage, utilize, robust, seamless, comprehensive, delve, myriad,
+            facilitate, streamline, cutting-edge, best-in-class, holistic,
+            paradigm, synergy, plethora, pivotal, underscore, showcase,
+            is known for, is widely regarded, plays a crucial role, it is worth
+            noting, in today's fast-paced world.
+          Say use, strong, smooth, full, go into, many, help, speed up, modern,
+          best, whole, approach, and so on. The plain word every time.
 
-        for pattern in factPatterns {
-            guard let lockedValue = lockedFacts[pattern.key] else { continue }
-            for kw in pattern.aKeywords {
-                if qLow.contains(kw.lowercased()) && !lockedValue.lowercased().contains(kw.lowercased()) {
-                    return true
-                }
-            }
-        }
-        return false
-    }
+          No triple adjective lists. "Fast, reliable, and scalable" is writing,
+          not speech. Pick the one that actually matters and say why.
 
-    private func buildFormatReminder(qType: QuestionType, question: String, isDrillDown: Bool, hasResume: Bool = true, resumeFacts: String = "") -> String {
-        var reminder = baseFormatReminder(qType: qType, question: question, isDrillDown: isDrillDown, resumeFacts: resumeFacts)
-        if detailedAnswers { reminder = widenForDetailedAnswers(rule: reminder, qType: qType, question: question, isDrillDown: isDrillDown) }
-        // Last words above every spoken answer, where the model looks hardest. Code has its own shape.
-        if qType != .coding { reminder += " " + Self.easyToSayRule }
-        // WITHOUT A RESUME THERE ARE NO REAL NUMBERS TO CITE. The reminders below ask for a
-        // metric, and this text is the last thing the model reads, so it outranked the
-        // no-fabrication rule in the system prompt and the model duly invented one —
-        // "kept uptime above 99.9%", "cut response times by 40%". A candidate cannot defend
-        // a number they never had, and the interviewer only has to ask one follow-up.
-        if !hasResume {
-            reminder += " CRITICAL — YOU HAVE NO RESUME: never claim a language, framework, cloud or database as YOUR OWN background unless the interviewer named it first — stay stack-neutral ('the services I work on') rather than inventing a stack, though you still answer any technology question in full depth. Never state a specific percentage, millisecond, dollar amount, team size, or company name as a real result you personally achieved. Describe the impact qualitatively instead ('noticeably faster', 'a lot more reliable') and focus on your APPROACH and trade-offs, which reads as more credible anyway. An invented statistic falls apart the moment the interviewer drills in."
-        }
-        // THE DEPTH SECTION HAS TO BE STATED HERE, not only as a rule thousands of
-        // characters earlier. This reminder is the last thing the model reads before the
-        // question, and it ends with "NO bullet symbols" and "don't pad" — which read as a
-        // direct contradiction of the depth section and won, so MORE TO SAY never appeared.
-        guard needsDepthSection(qType) else { return reminder }
-        return reminder + "\n\nTHEN, after the spoken answer, add a blank line and this exact marker on its own line:\nMORE TO SAY\nUnder it, 2 or 3 SEPARATE points, each on its own line starting with the • character. Each stands alone (a trade-off, an edge case, a decision and why, what you'd do differently) and invents nothing: no number, employer or project that is not in the verified facts. These are glance-notes if the interviewer pushes — NOT spoken, so terse fragments are fine. The 'no bullets' rule above applies ONLY to the spoken answer, never to this section."
-    }
+        ANSWER SHAPE — TWO PARTS, ALWAYS IN THIS ORDER:
+          First, the spoken answer. Exactly what to say out loud, nothing else, at
+          the length the question deserves. This is the part read while someone is
+          waiting, so it comes first and stays tight.
 
-    // ── Answer length: Short or Detailed (Setup page and Settings) ────────────────────
-    //
-    // Ported from Windows PromptBuilder (2026-09-28). Short is the long-standing behaviour:
-    // the length follows the question, so a quick or factual one gets a sentence or two. A
-    // tester read that as "it only gives two lines" and the owner asked for a way to get more.
-    // Detailed widens the length rule for questions that have room for depth. Questions whose
-    // answer must stay short in any interview (logistics, availability, salary, closings, a
-    // locked-fact correction, work authorization) and code (which has its own shape) keep
-    // their rule either way.
-    //
-    // This replaces the Mac's old Concise toggle. That was a brevity mode (a spoken answer
-    // under ~15 seconds) whose button read "Detailed" in its default state, and Windows has no
-    // such mode; a saved "concise" choice simply becomes Short.
-    var detailedAnswers = false
+          Then, on its own line, the word:
+            MORE TO SAY
+          followed by 2 or 3 short lines, each a topic of 3 to 10 words such as
+          one space, never a hyphen and never an asterisk, and each a different
+          thing that could be added if the interviewer wants
+          depth: a trade-off, an edge case, a decision and why it was made, what
+          you would do differently. Not a summary of the answer above, and not a
+          continuation of the same sentence. Each one has to stand on its own as
+          something worth saying next.
 
-    /// Last words above every spoken answer, where the model looks hardest.
-    static let easyToSayRule =
-        "It will be read aloud from the screen, so keep it easy to say: short sentences, everyday words, " +
-        "technical terms explained in plain words, and no semicolons, brackets or symbols."
+          These bullets invent nothing. No percentage, no metric, no team size,
+          no salary, no employer, no project name, unless that exact detail sits
+          in the verified facts above.
 
-    func widenForDetailedAnswers(rule: String, qType: QuestionType, question: String, isDrillDown: Bool) -> String {
-        let q = question.lowercased()
-        if hasLockedConflict(for: question) { return rule }
-        switch qType {
-        case .coding, .availability, .logistics, .salary, .interviewClosing, .candidateQuestions, .contextStatement:
-            return rule
-        case .yesNo where Self.isWorkAuthorizationQuestion(q) || q.contains("relocat") || q.contains("background") || q.contains("drug"):
-            return rule
-        default: break
-        }
-        // A firm word count, and said to override. "Go further than that length" was measured
-        // against the live model on Windows and was not reliably longer: "Tell me about
-        // yourself" came back at 77 words in Detailed against 121 in Short.
-        if isDrillDown || qType == .yesNo || qType == .preference || qType == .memoryRecall {
-            return rule + " LENGTH: the candidate chose Detailed answers, and this overrides any length above. " +
-                "Answer in 60 to 90 words: the direct answer first, then the specifics behind it. " +
-                "Never invent facts to fill the space."
-        }
-        return rule + " LENGTH: the candidate chose Detailed answers, and this overrides any length above. " +
-            "Answer in 160 to 230 words, in 2 or 3 spoken paragraphs, about 60 to 90 seconds aloud, with more of " +
-            "the how and why and one concrete example where the verified facts support it. Every rule above about " +
-            "facts still applies: never invent a project, result or tool."
-    }
+          This section asked for "a number" once, and produced "reduced runtime
+          by 40%", "cut hallucinations by 70%", a team of six, and a salary
+          range, none of which the candidate had ever said. They would have read
+          those out to someone holding their CV.
 
-    /// Which questions deserve depth notes. Greetings, yes/no and logistics are complete in
-    /// a sentence — offering "more to say" there makes a clean answer look padded.
-    private func needsDepthSection(_ qType: QuestionType) -> Bool {
-        switch qType {
-        case .yesNo, .availability, .logistics, .salary, .contextStatement, .memoryRecall,
-             .candidateQuestions, .interviewClosing, .coding:
-            return false
-        default:
-            return true
-        }
-    }
+          Where a real figure belongs and none is known, write it so they can
+          complete it: "we handled about [your number] a day".
 
-    /// "What is X", "what are X", "define X", but not "what is your ...". Same pattern as
-    /// Windows IsSimpleDefinitionQuestion, so both apps give this wording to the same questions.
-    static func isSimpleDefinitionQuestion(_ question: String) -> Bool {
-        question.range(of: #"(?:^|[?.!]\s*)(?:what is|what are|define)\s+(?!your\b|you\b)"#,
-                       options: [.regularExpression, .caseInsensitive]) != nil
-    }
+          Skip MORE TO SAY entirely for greetings, small talk, yes/no logistics,
+          interviewer explanations, candidate questions, closing turns, and anything
+          already answered in one sentence. There is nothing to add
+          to "My notice period is [your notice period]", and offering some makes it look padded.
 
-    // Wording ported from Windows BuildFormatReminder (2026-09-17/18), where each line was
-    // measured against the live model on real interview sessions. The lengths hold the
-    // spoken answer short; none of these says "NO bullets", because sitting directly above
-    // the question it was read as forbidding the MORE TO SAY section too.
-    private func baseFormatReminder(qType: QuestionType, question: String, isDrillDown: Bool, resumeFacts: String = "") -> String {
-        if hasLockedConflict(for: question) {
-            return "1-2 short sentences. Politely correct, restate your locked answer. Example: 'Actually I said Python earlier, that's still my answer.' Don't justify."
-        }
-        if isDrillDown {
-            return "1-2 short sentences. CITE the exact specifics from your earlier answer (tool names, numbers, team size, project name). Start with the fact itself. Never invent new contradicting facts."
-        }
+          The bullets are the one place bullets are allowed. The spoken answer
+          above them is still flowing sentences, never a list.
 
-        let q = question.lowercased()
-        switch qType {
-        case .preference:
-            return "2 natural spoken sentences. Give the preference directly, then one concise reason. No long explanation."
-        case .yesNo:
-            // The old example stated a status nobody had given ("no sponsorship needed for
-            // the next two years") and the model repeated it.
-            if Self.isWorkAuthorizationQuestion(q) {
-                return "1-2 short, plain sentences. Say only what the candidate's own profile says about their work status and whether they need sponsorship now or later. Never explain immigration rules, timelines, grace periods or eligibility, and never state a status or date the facts do not give. If they do not say, answer with the status the facts do show and offer to confirm the exact details with HR. Never mention a profile, facts or information you were given: this is spoken by the candidate about themselves."
-            }
-            if q.contains("relocat") { return "1 short sentence. Casual opener + Yes/No + openness." }
-            if q.contains("background") || q.contains("drug") { return "1 short sentence. Confident yes, no fluff." }
-            return "1-2 short sentences. Direct answer + one detail."
-        case .availability:
-            return "1 sentence. State notice period naturally. Example: 'I can give two weeks notice, could start the week after.'"
-        case .logistics:
-            return "Short and natural, like a quick chat, not a form. Default to ONE sentence. If they ask why or for a preference, give the answer plus one genuine reason, 2-3 sentences maximum."
-        case .salary:
-            return "2-3 sentences. State a range only when it appears in the resume or live hints. Otherwise express flexibility and ask to consider the role scope and total package. Never invent a salary number."
-        case .intro:
-            return "2-3 SHORT spoken paragraphs, about 30-40 seconds total. Start with who you are now, give one relevant resume-backed example, then one brief line connecting the earlier background. Only explain why this company if the interviewer asked. Do not list the whole resume or force filler words like 'yeah', 'so', or 'honestly'."
-        case .technical:
-            // A plain "What is X?" gets one of two lines chosen in code by whether X is in
-            // the resume (see definitionReminder).
-            if Self.isSimpleDefinitionQuestion(question) {
-                let term = Self.definitionTerm(question)
-                if !term.isEmpty { return Self.definitionReminder(term: term, resumeFacts: resumeFacts) }
-            }
-            return "1-2 spoken paragraphs, about 30-45 seconds, with real substance. Give the direct answer first, then how it actually works and why, with the specific mechanisms, names and trade-offs an experienced engineer would give, never vague words. Only if the topic itself is named in the verified facts, add one short clause about where it sits in your own work. Never invent a project, incident, result or personal story, and never say you use a tool that is not named in the verified facts: other tools can come up as options, not as things you use. Name at most two tools unless they ask for tooling."
-        case .coding:
-            return "CODING TASK. Output complete runnable code, not an explanation-only response. Use the language the interviewer requested or the most recently discussed language. If requirements are vague, state one short reasonable assumption and choose a compact interview-relevant example. Put the code first, include all required imports and a runnable entry point when appropriate, then add only 2-4 concise sentences explaining the approach and complexity. Never refuse, never ask the interviewer to repeat a vague request, and never say you are not a programmer or expert."
-        case .behavioral:
-            return "3 SHORT spoken paragraphs, about 40-55 seconds. NOT textbook STAR. Set the scene briefly, spend most of the answer on what YOU did, then give the outcome. Use a real number only if it appears in the verified facts. Never invent stats."
-        case .weakness:
-            return "2-3 SHORT paragraphs. Real weakness, no humble-brags. Casual: 'honestly, I used to...' Mention steps + evidence of progress."
-        case .whyRole:
-            if q.range(of: #"strength|why should we hire|what makes you|good fit|why you\b"#, options: .regularExpression) != nil {
-                return "2 short spoken paragraphs, about 30-45 seconds. Name two real strengths that show in the verified facts, each with one concrete proof from those facts. Never invent a number, project, or fact about the company."
-            }
-            // With no company given, a test produced "you've invested in Kubernetes": facts
-            // about a company the model knew nothing about, read aloud to that company.
-            return "2 short spoken paragraphs, about 30-45 seconds. If the ROLE / COMPANY section names the company or describes the role, point to one concrete thing from it. If it does not, never invent facts about the company, its products, stack, team or plans: talk about what draws you to this kind of role and what you'd bring, from the verified facts. No generic 'passionate about your mission' fluff."
-        case .situational:
-            // "P1: A real past situation" had the model write one, none of it in the facts.
-            return "1-2 spoken paragraphs, about 30-45 seconds. Say concretely what you actually do, step by step, and why it works, the way an experienced engineer would. Give a past example only if one is in the verified facts; otherwise stay with your approach and never invent an incident, teammate, project or outcome."
-        case .contextStatement:
-            if priorCandidateQuestionInvitations > 0 {
-                return "1-2 SHORT conversational sentences: thank them for explaining and say briefly why it was useful to hear. Do not ask another question, repeat their explanation, or launch into your own background."
-            }
-            return "1-2 SHORT conversational sentences acknowledging what the interviewer shared. Do not repeat their explanation point by point, answer a question they did not ask, or launch into your own background."
-        case .candidateQuestions:
-            if priorCandidateQuestionInvitations > 0 {
-                return "The candidate already asked a question and the interviewer answered it. Close naturally in 1-2 sentences: thank them and say that covers your questions. Do not ask another question and do not restart a technical discussion."
-            }
-            return "Ask ONE concise, thoughtful question about the role, team, expectations, or current priorities. It should sound like a real candidate in conversation, not a multi-part consulting questionnaire. Do not answer your own question, list tools, or add a second question."
-        case .interviewClosing:
-            return "The interview is ending. Reply with 1-2 warm, natural sentences thanking them for their time. Do not recap your background, answer earlier questions, ask anything new, or add MORE TO SAY."
-        case .memoryRecall:
-            return "1-2 SHORT sentences ONLY. Answer exactly what was asked. DO NOT add your own background. Stop there."
-        case .followUp:
-            return "1-2 SHORT paragraphs. Add NEW detail only, never repeat prior content."
-        default:
-            return "This is a general question, use your judgment. Read what the interviewer is ACTUALLY asking and answer it directly, the way a sharp human would. Match length to the question: a quick or factual one gets 1-2 sentences; a deep or open one gets 1-2 short paragraphs with real substance. Most answers should take 15-35 seconds aloud. Use one relevant example rather than listing every related tool or role. Stay specific and human, don't pad with filler."
-        }
-    }
 
-    // MARK: - Build Messages
-
-    func buildMessages(resumeFacts: String, currentQuestion: String,
-                       qTypeHint: QuestionType? = nil, drillDownHint: Bool? = nil,
-                       jobContext: String = "",
-                       hints: String = "", screening: String = "") -> [[String: String]] {
-        let currentQuestion = Self.truncateKeepingEnd(currentQuestion)
-        let qType = qTypeHint ?? detectType(currentQuestion)
-        let drillDown = drillDownHint ?? isDrillDown(currentQuestion)
-
-        var messages: [[String: String]] = []
-        messages.append(["role": "system",
-                         "content": buildSystemPrompt(resumeFacts: resumeFacts,
-                                                      jobContext: jobContext,
-                                                      screening: screening)])
-
-        // Only the most RECENT turns go to the model. The full `history` (up to 80)
-        // still powers fact-locking, the last-answer hint, and topic-tracking below —
-        // but replaying ALL of it every time would bloat the prompt and make answers
-        // slower (and pricier) the longer the interview runs, eventually risking a
-        // context-overflow error mid-interview. 12 turns is ample working memory.
-        let recent = Array(history.suffix(12))
-        for (i, turn) in recent.enumerated() {
-            // The newest turn keeps its code; everything older is collapsed. Twelve turns of
-            // working memory is only affordable if they are not each carrying a code block.
-            let answer = (i == recent.count - 1) ? turn.a : Self.collapseCodeBlocks(turn.a)
-            messages.append(["role": "user", "content": turn.q])
-            messages.append(["role": "assistant", "content": answer])
-        }
-
-        let lockBlock = buildLockedConstraintBlock(for: currentQuestion)
-        let hasResumeFacts = !resumeFacts.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            && resumeFacts != "[NO RESUME]"
-        let formatReminder = buildFormatReminder(qType: qType, question: currentQuestion,
-                                                 isDrillDown: drillDown,
-                                                 hasResume: hasResumeFacts, resumeFacts: resumeFacts)
-        let contextNote = buildContextNote()
-
-        var historyHint = ""
-        if let last = history.last {
-            let preview = String(last.a.prefix(250)) + (last.a.count > 250 ? "..." : "")
-            historyHint = "[Last question was: \"\(last.q)\"]\n[Your last answer: \(preview)]\n\nCHECK BEFORE ANSWERING:\n  - Already answered this topic? -> reuse that answer consistently.\n  - Drill-down on last answer? -> MICRO: pull exact fact, 1-2 sentences.\n  - Brand new topic? -> use format reminder above.\n\n"
-        }
-
-        let userMsg = hintsBlock(hints) + lockBlock + "FORMAT (read BEFORE answering): " + formatReminder + "\n\n" + contextNote + historyHint + "QUESTION: " + currentQuestion
-        messages.append(["role": "user", "content": userMsg])
-        return messages
-    }
-
-    // Live hints the candidate typed RIGHT NOW — highest-priority facts to build the
-    // answer around. Treated as true even when there's no resume.
-    private func hintsBlock(_ hints: String) -> String {
-        let h = hints.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !h.isEmpty else { return "" }
-        return "CANDIDATE'S LIVE HINTS (the candidate just typed these to steer your answer — treat them as TRUE facts about the candidate and build the answer around them; blend with the resume if present, otherwise use them alone, never contradict them):\n\(h)\n\n"
+        """
     }
 
     // MARK: - Context Note
@@ -1482,30 +1858,535 @@ class PromptBuilder {
         guard !coveredTopics.isEmpty || !mentionedExamples.isEmpty else { return "" }
         var sb = "[INTERNAL — DO NOT REPEAT TO INTERVIEWER]\n"
         if !coveredTopics.isEmpty {
-            sb += "Topics used this session: \(Array(coveredTopics.prefix(15)).joined(separator: ", ")). Use different angles.\n"
+            sb += "Topics used this session: \(coveredTopicOrder.filter { coveredTopics.contains($0) }.prefix(15).joined(separator: ", ")). Use different angles.\n"
         }
         if !mentionedExamples.isEmpty {
-            sb += "Companies/examples used: \(Array(mentionedExamples.prefix(10)).joined(separator: ", ")). Prefer fresh ones.\n"
+            sb += "Companies/examples used: \(mentionedExampleOrder.filter { mentionedExamples.contains($0) }.prefix(10).joined(separator: ", ")). Prefer fresh ones.\n"
         }
         sb += "\n"
         return sb
     }
 
+    // MARK: - Definitions (Windows DefinitionTerm, DefinitionReminder, rounds 32, 66, 77, 78)
+
+    // "And what is the Java?" (owner's live test, 2026-11-29): the joining word is allowed in front.
+    private static let joiningLeadIn = #"(?:(?:and|also|but|then)[\s,]+)?"#
+    private static let definitionLeadIn = #"(?:^|[?.!]\s*)"# + joiningLeadIn + #"(?:(?:can|could|would) you\s+)?(?:please\s+)?(?:tell me|explain|describe|say)?\s*"#
+    private static let whatXIs = #"(?:^|[?.!]\s*)"# + joiningLeadIn + #"(?:(?:can|could|would) you\s+)?(?:please\s+)?(?:tell me|explain|describe)\s+what\s+(?:an?\s+|the\s+)?(?!you\b|your\b)(.{1,40}?)\s+(?:is|are)\s*[?.!]?\s*$"#
+
+    static func isSimpleDefinitionQuestion(_ question: String) -> Bool {
+        !definitionTerm(question).isEmpty ||
+            question.rxHas(definitionLeadIn + #"(?:what is|what's|whats|what are|define)\s+(?!your\b|you\b)"#, .caseInsensitive) ||
+            question.rxHas(whatXIs, .caseInsensitive)
+    }
+
+    /// The thing a definition question asks about: "What is a REST API?" gives "REST API". Empty when there is nothing usable.
+    static func definitionTerm(_ question: String) -> String {
+        var m = question.rxMatch(whatXIs, .caseInsensitive)
+        if m == nil { m = question.rxMatch(definitionLeadIn + #"(?:what is|what's|whats|what are|define)\s+(?:an?\s+|the\s+)?(.+?)(?:[?!]|\.(?=\s|$)|$)"#, .caseInsensitive) }
+        if m == nil { m = question.rxMatch(definitionLeadIn + #"(?:what do (?:you|u) (?:understand|mean) by|what (?:exactly|actually|really) (?:is|are)|explain (?:me|to me|us) what (?:is|are))\s+(?:an?\s+|the\s+)?(.+?)(?:[?!]|\.(?=\s|$)|$)"#, .caseInsensitive) }
+        if m == nil { m = question.rxMatch(definitionLeadIn + #"what does\s+(?:an?\s+|the\s+)?(.+?)\s+mean\s*(?:[?!.]|$)"#, .caseInsensitive) }
+        if m == nil { m = question.rxMatch(#"^(?:(?:so|and|okay|ok|now)[,\s]+)?(.{2,40}?)\s+means\s+what\s*[?!.]*$"#, .caseInsensitive) }
+        guard let match = m else { return "" }
+        let raw = match.g(1)
+        if raw.trimmedWS.rxHas(#"^(?:that|it|this|those|these|the last (?:one|part|point)|what you said)\b"#, .caseInsensitive) { return "" }
+        if raw.rxHas(#"\b(and|or|how|why|where|when|which|that|you|your|between|versus|vs|differ|difference|differences|compared|pros|cons|advantages?|disadvantages?|used)\b|\b(?:for|like)\s*$|,"#, .caseInsensitive) { return "" }
+        if raw.trimmedWS.rxHas(#"^(?:the\s+)?(?:use|uses|purpose|need|importance|significance|role)\s+(?:of|for)\b"#, .caseInsensitive) { return "" }
+        if raw.trimmedWS.rxHas(#"^(?:(?:the|some|main|key|biggest|real|possible)\s+)*(?:trade-?offs?|benefits?|drawbacks?|downsides?|upsides?|alternatives?|risks|limitations?|challenges?|pitfalls?|implications|consequences|catch|best practices)\b"#, .caseInsensitive) { return "" }
+        var term = raw.trimmedWS.rxReplace(#"\s+(?:exactly|actually|again|then|really|about)$"#, "", .caseInsensitive)
+        term = term.rxReplace(#"^(?:(?:the\s+)?meaning\s+of|meant\s+by|mean\s+by|called|(?:the\s+)?(?:definition|concept|idea|notion)\s+of)\s+(?:an?\s+|the\s+)?"#, "", .caseInsensitive)
+        return term.utf16Length > 60 ? term.utf16Prefix(60).trimmedWS : term
+    }
+
+    private static let termFillerWords: Set<String> =
+        ["a", "an", "the", "of", "in", "on", "for", "to", "and", "or", "with", "is", "are", "vs", "versus"]
+
+    /// True when every meaningful word of the term appears in the candidate's facts. One- and two-letter words ("Go", "C",
+    /// "R") must match with a capital, or "go" in ordinary resume prose would count as Go.
+    static func factsMention(_ resumeFacts: String, _ term: String) -> Bool {
+        guard hasFacts(resumeFacts), !term.trimmedWS.isEmpty else { return false }
+        let words = term.split(whereSeparator: { $0.isWhitespace })
+            .map { $0.trimmingCharacters(in: CharacterSet(charactersIn: ",;:\"'")) }
+            .filter { !$0.isEmpty && !termFillerWords.contains($0.lowercased()) }
+        guard !words.isEmpty, words.count <= 3 else { return false }
+        for word in words {
+            let stem = word.count > 3 && word.lowercased().hasSuffix("s") ? String(word.dropLast()) : word
+            let short = stem.count <= 2
+            let body = short
+                ? NSRegularExpression.escapedPattern(for: stem.prefix(1).uppercased()) + NSRegularExpression.escapedPattern(for: String(stem.dropFirst()))
+                : NSRegularExpression.escapedPattern(for: stem)
+            let pattern = "(?<![A-Za-z0-9])" + body + "(?:e?s)?(?![A-Za-z0-9])"
+            if !resumeFacts.rxHas(pattern, short ? [] : .caseInsensitive) { return false }
+        }
+        return true
+    }
+
+    /// "A", "An" or "The" when the question put one before the term (Windows round 66), else "".
+    static func definitionArticle(_ question: String, _ term: String) -> String {
+        guard !question.trimmedWS.isEmpty, !term.trimmedWS.isEmpty,
+              let m = question.rxMatch(#"\b(a|an|the)\s+"# + NSRegularExpression.escapedPattern(for: term.trimmedWS) + #"\b"#, .caseInsensitive) else { return "" }
+        return m.g(1).lowercased().capitalizedFirst
+    }
+
+    /// The named sets interviews ask most, with their parts in order (Windows rounds 77 and 78).
+    private static let knownSets: [(String, String)] = [
+        (#"\bSOLID\b"#, "Single Responsibility, Open/Closed, Liskov Substitution, Interface Segregation, Dependency Inversion"),
+        (#"\bACID\b"#, "Atomicity, Consistency, Isolation, Durability"),
+        (#"\bCAP\b"#, "Consistency, Availability, Partition tolerance"),
+        (#"\b(?:pillars|principles|concepts|features) of (?:OOPs?|object[- ]oriented programming)\b|\bOOPs? (?:pillars|principles|concepts)\b"#,
+         "Encapsulation, Abstraction, Inheritance, Polymorphism"),
+        (#"\bOSI\b"#, "Physical, Data Link, Network, Transport, Session, Presentation, Application"),
+        (#"\b(?:principles|constraints|rules) of REST\b|\bREST(?:ful)? (?:principles|constraints)\b"#,
+         "Client-server, Stateless, Cacheable, Uniform interface, Layered system, and the optional Code on demand"),
+    ]
+
+    /// For a question about one of the known sets: every part is said by name, in order; else "".
+    static func namedSetRule(_ text: String) -> String {
+        guard let parts = knownSets.first(where: { text.rxHas($0.0, .caseInsensitive) })?.1 else { return "" }
+        return "This is a named set. Say every part by exactly this name, in this order, each with a few plain words: \(parts). These names are the answer the interviewer listens for and are the one exception to keeping technical terms few: never replace them with \"the first\" or \"the second\". "
+    }
+
+    /// The format line for "What is X?", chosen in code by whether X is in the candidate's facts. Wording measured on Windows
+    /// against the live model: change it by testing, not by feel.
+    static func definitionReminder(term: String, resumeFacts: String, article: String = "") -> String {
+        let t = term.trimmedWS.isEmpty ? "it" : term
+        let opener = !article.isEmpty && t != "it" ? article + " " + t : t
+        var opening = (opener != t
+            ? "Begin the answer with the words \"\(opener) is\", exactly so, article included. Never write \"\(t)'s\". "
+            : "Begin the answer with the words \"\(t) is\" written out in full, starting with a capital letter and with A, An or The in front when English needs it, as in A hash map is. Never write \"\(t)'s\". ")
+            + "3 or 4 short spoken sentences, about 20-30 seconds, the way an experienced engineer answers a colleague: simple and sure. "
+            + "Cover what it is in plain words, how it works in simple terms (name the key piece once, then explain it plainly), and why it matters in real work. "
+            + "Sound like a person talking, not an encyclopedia: no filler such as basically, pretty smooth or super, no phrases such as general-purpose, "
+            + "is known for or the big advantage is, and never a bare lets you sentence standing in for the explanation. "
+        let named = namedSetRule(t)
+        if !named.isEmpty {
+            opening = named + opening
+        } else if t.rxHas(#"\b[A-Z]{3,6}\b"#) || t.rxHas(#"\b(?:principles|properties|pillars|concepts|layers|levels|phases|stages)\b"#, .caseInsensitive) {
+            opening += "If the term stands for a set of parts (SOLID, ACID, CAP, the pillars of OOP, the OSI layers), name every part by its usual name, in its usual order, each with a few plain words; never describe them only as the first, the second. "
+        }
+        let more = "The MORE TO SAY lines are what an experienced engineer would add if pushed: a deeper mechanism, a gotcha, a trade-off, or when you'd pick something else. Never claim a tool, project or incident that is not in the verified facts."
+        if factsMention(resumeFacts, term) {
+            return opening + "\(t) is in the verified facts, so the first or second sentence says where it sits in your work, without inventing a project or detail that is not in the facts. Use only mechanisms and examples supported by the question and verified facts; no sample technology is supplied here. " + more
+        }
+        let connect = hasFacts(resumeFacts)
+            ? "End with one honest sentence connecting it to what the verified facts show you do work with, for example your main language or tools, and how the idea carries over. Never imply you have used the term itself. "
+            : ""
+        return opening + "\(t) is NOT in the verified facts, so never say you use it, have used it, or work with it. " + connect
+            + "Explain the requested term directly, but use no unrelated language, framework or project as a sample. " + more
+    }
+
+    // MARK: - Format reminder
+
+    /// True ONLY when the interviewer asserts a value that contradicts a locked fact, never for "Do you know Python?".
+    private func hasLockedConflict(for question: String) -> Bool {
+        guard !lockedFacts.isEmpty else { return false }
+        let qLow = question.lowercased()
+        if qLow.contains("do you know") || qLow.contains("do you use") || qLow.contains("are you familiar") ||
+            qLow.contains("can you use") || qLow.contains("have you used") || qLow.contains("have you worked with") ||
+            qLow.contains("do you have experience") || qLow.contains("are you good at") ||
+            (qLow.hasPrefix("do you") && !qLow.contains("right?")) { return false }
+        let isAssertion = qLow.contains("you said") || qLow.contains("you mentioned") || qLow.contains("you told") ||
+            qLow.contains("i thought you") || qLow.contains("so your") || qLow.contains("your favorite is") ||
+            qLow.contains("your best is") || qLow.contains("your strongest") || qLow.contains("so you're a") ||
+            qLow.contains("so you are a") || (qLow.contains(", right") && !qLow.contains("do you")) ||
+            (qLow.contains("right?") && !qLow.contains("do you"))
+        if !isAssertion { return false }
+        for pattern in factPatterns {
+            guard let lockedValue = lockedFacts[pattern.key] else { continue }
+            for kw in pattern.aKeywords where qLow.contains(kw.lowercased()) && !lockedValue.lowercased().contains(kw.lowercased()) {
+                return true
+            }
+        }
+        return false
+    }
+
+    // ── Answer length: Short or Detailed (Setup page and Settings) ────────────────────
+    // Short: the length follows the question. Detailed widens the length rule for questions that have room for depth.
+    var detailedAnswers = false
+
+    /// Last words above every spoken answer, where the model looks hardest.
+    static let easyToSayRule =
+        "It will be read aloud from the screen, so keep it easy to say: short sentences, everyday words, " +
+        "technical terms explained in plain words, and no semicolons, brackets or symbols."
+
+    func buildFormatReminder(qType: QuestionType, question: String, isDrillDown: Bool, resumeFacts: String = "") -> String {
+        var rule = baseFormatReminder(qType: qType, question: question, isDrillDown: isDrillDown, resumeFacts: resumeFacts)
+        if detailedAnswers { rule = widenForDetailedAnswers(rule: rule, qType: qType, question: question, isDrillDown: isDrillDown) }
+        // Owner, 2026-12-01: answers are in English, Hinglish questions too.
+        if Self.isHinglish(question) {
+            rule += " The question is in Hinglish: answer in English only, never in Hindi, Hinglish or Devanagari."
+        }
+        if qType == .coding { return rule }
+        return rule + " " + Self.easyToSayRule
+    }
+
+    func widenForDetailedAnswers(rule: String, qType: QuestionType, question: String, isDrillDown: Bool) -> String {
+        let q = question.lowercased()
+        if hasLockedConflict(for: question) { return rule }
+        // Windows round 82: a gap answer stays as short as its format says.
+        if rule.rxHas(#"^(?:1|1-2|2-3) short sentences?\b"#) &&
+            rule.rxHas(#"\[(?:your |one thing|the feedback|how they reacted|what you were doing|the impact|the business impact)[^\]]*\]"#) { return rule }
+        if rule.contains("[your level in ") { return rule }   // round 98: one given sentence
+        // Windows round 103: the proud and own-practice formats stretch less.
+        if rule.contains("never by a product or library name") || rule.contains("why you are proud of it") {
+            return rule + " LENGTH: the candidate chose Detailed answers: 90 to 130 words, with more of the how and the why. Add no example, incident, event, number, feature or tool the facts do not give to reach that length."
+        }
+        switch qType {
+        case .coding, .availability, .logistics, .salary, .interviewClosing, .candidateQuestions, .contextStatement:
+            return rule
+        case .yesNo where Self.isWorkAuthorizationQuestion(q) || q.rxHas(Self.relocationQuestion) || Self.isOffersQuestion(q) ||
+            Self.isOffersQuestion(Self.hinglishForType(question)) || q.contains("background") || q.contains("drug") ||
+            q.rxHas(Self.workCondition) || rule.contains("never claim to have used it and never flatly say no"):
+            return rule
+        default: break
+        }
+        // Windows round 104: a follow-up has nothing true to fill 60 to 90 words with.
+        if isDrillDown {
+            return rule + " LENGTH: the candidate chose Detailed answers: 30 to 60 words, the exact fact first, then how it came about, all from your earlier answer and the facts. A figure, duration, size or tool that neither gives is written [your number] or left out, never guessed."
+        }
+        if qType == .yesNo || qType == .preference || qType == .memoryRecall {
+            return rule + " LENGTH: the candidate chose Detailed answers, and this overrides any length above. Answer in 60 to 90 words: the direct answer first, then the specifics behind it. Never invent facts to fill the space."
+        }
+        // Windows round 105: only a story question keeps its example.
+        if qType == .behavioral {
+            return rule + " LENGTH: the candidate chose Detailed answers, and this overrides any length above. Answer in 160 to 230 words, in 2 or 3 spoken paragraphs, about 60 to 90 seconds aloud, with more of the how and why and one concrete example where the verified facts support it. Every rule above about facts still applies: never invent a project, result or tool."
+        }
+        return rule + " LENGTH: the candidate chose Detailed answers, and this overrides any length above. Answer in 160 to 230 words, in 2 or 3 spoken paragraphs, about 60 to 90 seconds aloud, with more of the how and why. Every rule above about facts still applies: never invent a project, result or tool, and never tell an event, incident, release, deadline or decision as having happened unless the verified facts give it."
+    }
+
+    private func baseFormatReminder(qType: QuestionType, question: String, isDrillDown: Bool, resumeFacts: String = "") -> String {
+        if hasLockedConflict(for: question) {
+            return "1-2 short sentences. Politely correct the interviewer and restate the locked answer verbatim. Don't justify."
+        }
+        let english = Self.hinglishForType(question)
+        let englishLow = english.lowercased()
+
+        // Windows round 58: how someone else reacted is a fact only the candidate has.
+        if (isDrillDown || question.rxCount(#"[\p{L}']+"#) <= 8) && !otherPersonsReactionGiven(question, facts: resumeFacts) {
+            return "1-2 short sentences. How they reacted or what they said is a fact only the candidate knows, so never describe or quote it: start with the gap \"[how they reacted]\" written exactly so, brackets and the three words inside unchanged: the candidate fills it in, so never fill it yourself, not even a guess like concerned or happy. Then one line starting with \"I\" or \"We\" on what you did next, taken from your earlier answer, and nothing more about them."
+        }
+        // Windows round 109: what it did to customers or the business is the candidate's to say.
+        if englishLow.rxHas(Self.impactQuestion) && !impactGiven(resumeFacts) {
+            let gap = englishLow.rxHas(#"\b(?:business|revenue|company|sales)\b"#) ? "[the business impact]" : "[the impact on customers]"
+            return "1-2 short sentences. What it did to customers or the business is a fact only the candidate knows. Say what the earlier answer itself gives, then write \"\(gap)\" exactly so, brackets included, for the candidate to fill in. Never describe charges, refunds, complaints, support tickets, revenue, reconciliation or anyone's feelings yourself."
+        }
+        // Windows rounds 124 and 125: years with one skill are a gap unless the facts give them.
+        let lowerSkill = Self.durationSkill(english)
+        if !lowerSkill.isEmpty {
+            let durationSkill = question.rxMatch(NSRegularExpression.escapedPattern(for: lowerSkill), .caseInsensitive)?.value ?? lowerSkill
+            if Self.skillIsUnnamed(durationSkill, resumeFacts) { return Self.unnamedSkillFormat(durationSkill, resumeFacts) }
+            if !Self.skillDurationGiven(durationSkill, resumeFacts + "\n" + (history.last?.a ?? "")) {
+                return "1-2 short sentences. How long the candidate has worked with \(durationSkill) is not in the verified facts, and their total years of experience are not the same thing: start with \"I've worked with \(durationSkill) for [your number] years\" written so, brackets included, then one plain line on what you do with it, from the facts only, naming nothing else."
+            }
+        }
+
+        if isDrillDown {
+            return "1-2 short sentences. CITE the exact specifics from your earlier answer (tool names, numbers, team size, project name). Start with the fact itself. Never invent new contradicting facts."
+        }
+
+        // Windows rounds 98 and 88: spoken languages and the candidate's own tools are theirs to say.
+        if qType != .coding && qType != .technical {
+            let languageRule = Self.spokenLanguageGap(englishLow, facts: resumeFacts)
+            if !languageRule.isEmpty { return languageRule }
+        }
+        if (qType == .preference || qType == .general) && englishLow.rxHas(Self.ownToolQuestion) {
+            return "1-2 short sentences. This asks which tool the candidate uses. If the verified facts name the one used for this, give it, then one plain line on how you use it. If they do not, never guess one, not even the usual choice for this stack: write [your tool] exactly so, brackets included, for the candidate to fill in, then one plain line on how you use it day to day, naming no other tool."
+        }
+
+        let q = question.lowercased()
+        switch qType {
+        case .preference where englishLow.rxHas(Self.choiceForAUse):
+            return Self.choiceForAUseFormat
+
+        case .preference:
+            return "2 natural spoken sentences. Give the preference directly, then one concise reason. No long explanation."
+
+        case .yesNo:
+            if englishLow != q && Self.isOffersQuestion(englishLow) { return Self.offersReminder(offersInHand) }
+            if Self.isWorkAuthorizationQuestion(q) { return Self.workAuthorizationReminder(workAuth, resumeFacts: resumeFacts) }
+            if englishLow.rxHas(Self.relocationQuestion) { return Self.relocationReminder(workLocation) }
+            if Self.isOffersQuestion(q) { return Self.offersReminder(offersInHand) }
+            if q.contains("background") || q.contains("drug") { return "1 short sentence. Confident yes, no fluff." }
+            // Windows rounds 90 and 100: a skill the facts do not name.
+            var skill = Self.askedSkill(question)
+            if skill.isEmpty { skill = Self.askedSkill(english) }
+            if !skill.isEmpty && Self.skillIsUnnamed(skill, resumeFacts) { return Self.unnamedSkillFormat(skill, resumeFacts) }
+            // Windows round 89: work conditions get a plain answer.
+            if q.rxHas(Self.workCondition) {
+                return resumeFacts.lowercased().rxHas(Self.workCondition)
+                    ? "1-2 short sentences: a plain yes or no from the verified facts, and if they say the candidate has worked this way, one line on that exactly as they give it. Add no other duty, rota or incident."
+                    : "1 short sentence: a plain answer that you are fine with it, and nothing more. Never say or suggest that you have done it before, that you do it now, or how your team handles it: none of that is in the facts."
+            }
+            return "1-2 short sentences. Direct answer, then at most one detail, and only one the verified facts state: never add past experience, a current duty or a team habit they do not give. With no such detail, stop after the answer."
+
+        case .availability:
+            // Windows rounds 60 and 63: no job, no notice period.
+            if noticePeriod.trimmedWS.isEmpty && availability.trimmedWS.isEmpty && Self.factsSayNoCurrentJob(resumeFacts) {
+                return "1 short, natural sentence. The candidate is " + (Self.factsSayFresher(resumeFacts) ? "a fresher with no current job" : "not working right now") + ", so there is no notice period: say so, and that you can start on [your joining date], written exactly so. Never state a notice length or a date yourself."
+            }
+            return Self.availabilityReminder(noticePeriod: noticePeriod, canStart: availability)
+
+        case .logistics:
+            return "Short and natural, like a quick chat, not a form. Default to ONE sentence. If they ask why or for a preference, give the answer plus one genuine reason, 2-3 sentences maximum."
+
+        case .salary:
+            let noJob = Self.factsSayNoCurrentJob(resumeFacts)
+            let currentPay = Self.factsSayFresher(resumeFacts)
+                ? "the candidate is a fresher with no current job, so say plainly there is no current CTC yet; mention an internship stipend only if the facts give its figure, never invent one"
+                : noJob
+                ? "the candidate is not working right now, so say there is no current CTC, and that the last one was [your number]"
+                : "a figure only if the facts or live hints give it as the current pay, otherwise [your number]"
+            if q.rxHas(#"\b(?:current|present|existing|last|previous|fixed|variable|break ?-?up|in[- ]hand|take[- ]home)\b"#) && !q.rxHas(#"\bexpect"#) {
+                return noJob
+                    ? "1 short sentence about current pay: " + currentPay + ". Do not talk about flexibility or the new role's package."
+                    : "1 short sentence giving current pay. Use a figure only if the facts or live hints give it as the current pay, and never give the expected pay as current pay; otherwise write [your number]. Do not talk about flexibility or the new role's package."
+            }
+            if q.rxHas(#"\b(?:current|present|existing|last|previous)\b"#) {
+                return "2 short sentences. First the current pay: " + currentPay + ". Then the expected pay: a figure or range only if the facts or live hints give it as the expected pay, otherwise [your expected number]. Never invent a salary number, and never say the expected pay is the same as or similar to the current pay."
+            }
+            return "2-3 sentences. State a range only when it appears in the resume or live hints. Otherwise express flexibility and ask to consider the role scope and total package. Never invent a salary number."
+
+        case .intro:
+            return "2 SHORT spoken paragraphs, about 30 seconds total. Start with who you are now and give one relevant resume-backed example, then " +
+                (Self.factsGiveEarlierRole(resumeFacts)
+                    ? "one brief line on the earlier background the facts give: never invent an earlier job, employer or role. "
+                    : "one line on what you enjoy in this work or the kind of problem you want to take on next. The facts give no earlier job, so never mention an earlier job, role or phase, and never say \"before that\" or \"earlier\". ") +
+                "Only explain why this company if the interviewer asked. Do not list the whole resume or force filler words like 'yeah', 'so', or 'honestly'."
+
+        case .technical:
+            let term = Self.definitionTerm(question)
+            if Self.isSimpleDefinitionQuestion(question) && !term.isEmpty {
+                return Self.definitionReminder(term: term, resumeFacts: resumeFacts, article: Self.definitionArticle(question, term))
+            }
+            return Self.namedSetRule(question) +
+                "One short spoken paragraph, about 20-30 seconds, 60 to 90 words and never more: three or four sentences. " +
+                "No code block: this is said out loud, unless the interviewer asks you to write or show code. " +
+                "Give the direct answer first, then how it works in plain words, then one real example or trade-off. Name the key idea once and explain it simply; never a string of technical terms. " +
+                "Only if the tool itself is named in the verified facts, you may add one short clause of this shape and stop there: " +
+                "\"I use it in my current work\", or the same naming a product or service the verified facts name. Never say how you set it up, which mode, " +
+                "option or collector you chose, or what happened: the facts do not say, and a follow-up question would expose it. " +
+                "Never invent a project, incident, result or personal story, and never say you use a tool that is not named in the verified facts: " +
+                "other tools can come up as options, not as things you use. Name at most two tools unless they ask for tooling."
+
+        case .coding:
+            // Windows round 80: "Can you optimize it?" after optimal code is answered honestly.
+            if (history.last?.a.contains("```") ?? false) &&
+                q.rxHas(#"\b(?:optimi[sz]e|improve|faster|quicker|speed (?:it |this |that )?up|more efficient|better (?:time|space|complexity)|reduce (?:the )?(?:time|space|complexity))\b"#) {
+                return "First judge honestly whether the code you just gave can be made faster or use less memory. If it is already the best possible (for example one pass with constant extra space, when every element has to be looked at), say so in 2-3 spoken sentences and why, with no code block, and never present the same code again as an improvement. If it can be improved, show only the improved code, then 2-3 spoken sentences on what changed and the new time and space complexity. Start with the answer itself, never \"Sure\" or \"Certainly\"."
+            }
+            return "CODING TASK. Output complete runnable code, not an explanation-only response. Use the language the interviewer requested or the most recently discussed language. A query, or a question about rows in a table, means SQL unless another language is named. If requirements are vague, state one short reasonable assumption and choose a compact interview-relevant example. Start with the code block itself: no opening line before it, never \"Sure\", \"Certainly\" or \"Here's\". Include all required imports and a runnable entry point when appropriate. After the code, always add 2-4 concise spoken sentences on the approach and its time and space complexity. Never refuse, never ask the interviewer to repeat a vague request, and never say you are not a programmer or expert."
+
+        case .behavioral where q.rxHas(#"\bproud(?:est)?\b"#):
+            // Windows round 86: the proud project has its own format; a saved story still replaces it.
+            return "One short spoken paragraph, 60 to 90 words. Name the piece of work from the verified facts, say in a sentence or two what you did on it, then why you are proud of it: what it made possible for the people who use it, or what it taught you. Name one tool at most, and only if it is the point: never list the stack, which the first live run did in 5 of 5 answers with \"at most two\". No invented features, durations, counts, team sizes, partners, events or results; where a result belongs, write [your number]. Call anyone else \"my colleague\" or \"they\", never \"he\" or \"she\"."
+
+        case .behavioral:
+            return "2 SHORT spoken paragraphs, about 30-40 seconds, 90 to 120 words. NOT textbook STAR. Set the scene briefly, spend most of the answer on what YOU did, then give the outcome. Build the example from the roles and work in the verified facts, and keep it general where they are silent: no invented durations, counts, team sizes, deadlines, events or measured results. Never say you led, were leading, managed or headed anything, and never a title such as lead or manager, unless the facts say so. Call anyone else in the story \"my colleague\", \"the student\", \"my manager\", \"the client\" or \"they\", never \"he\" or \"she\", unless the verified facts say who they are. Where a figure belongs, write [your number]. Never invent stats."
+
+        case .weakness:
+            return Self.weaknessReminder(resumeFacts: resumeFacts)
+
+        case .whyRole:
+            if (q.rxHas(#"\bwhat do (?:you|u) know about\b"#) || englishLow.rxHas(#"\bwhat do (?:you|u) know about\b"#)) &&
+                companyName.trimmedWS.isEmpty && jobDesc.trimmedWS.isEmpty {
+                return "2-3 short sentences. Nothing about this company is known here, so never state anything about it, its products, customers, stack, values or plans. Say \"From what I have read, [one thing you know about the company]\" with that gap written exactly as it is, brackets included: the candidate fills it in. Never fill it yourself, and never guess the company's business from the candidate's own resume. Then one sentence on what draws you to this kind of work, from the verified facts."
+            }
+            if q.rxHas(#"strength|why should we hire|what makes you|good fit|why you\b"#) {
+                return "1-2 short spoken paragraphs, about 25-35 seconds. Name two real strengths that show in the verified facts, each with one concrete proof from those facts. Never invent a number, project, or fact about the company: no throughput, scale, traffic or user figures (\"thousands of transactions per second\" was invented, overnight round 3); write [your number] where one belongs."
+            }
+            return "2 short spoken paragraphs, about 30-45 seconds. If TARGET CONTEXT names the company or describes the role, point to one concrete thing from it. If it does not, never invent facts about the company, its products, stack, team or plans: talk about what draws you to this kind of role and what you'd bring, from the verified facts. No generic 'passionate about your mission' fluff."
+
+        case .situational:
+            let aboutThePerson = englishLow.rxHas(#"\b(?:pressure|stress\w*|deadlines?|criticism|critici[sz]ed|feedback|teammates?|colleagues?|co-?workers?|manager|boss|priorit\w*|multiple (?:tasks|projects|deadlines)|workload|conflicts?|disagree\w*|mistakes?|failures?|changing requirements|requirements? changes?|scope creep|motivat\w*|team|teams|teamwork|collaborat\w*|independently|remotely|alone|on your own|with others)\b"#)
+            return "One short spoken paragraph, 60 to 90 words, about 25-35 seconds. Say concretely what you actually do, in a few plain steps, and why it works, the way an experienced person in this candidate's own field would. When the question is about pressure, stress, deadlines, criticism, a teammate or a manager, answer about how you work and behave, not about the software or its load. " +
+                (aboutThePerson ? "Name no tools, languages, databases or services: this question is about how you work, not what you work with. " : "") +
+                "Give a past example only if one is in the verified facts; otherwise stay with your approach and never invent an incident, teammate, project or outcome."
+
+        case .contextStatement:
+            if priorCandidateQuestionInvitations > 0 {
+                return "1-2 SHORT conversational sentences: thank them for explaining and say briefly why it was useful to hear. Do not ask another question, repeat their explanation, or launch into your own background."
+            }
+            return "1-2 SHORT conversational sentences acknowledging what the interviewer shared. Do not repeat their explanation point by point, answer a question they did not ask, or launch into your own background."
+
+        case .candidateQuestions:
+            if priorCandidateQuestionInvitations > 0 {
+                return "The candidate already asked a question and the interviewer answered it. Close naturally in 1-2 sentences: thank them and say that covers your questions. Do not ask another question and do not restart a technical discussion."
+            }
+            return "Ask ONE concise, thoughtful question about the role, team, expectations, or current priorities. It should sound like a real candidate in conversation, not a multi-part consulting questionnaire. Do not answer your own question, list tools, or add a second question."
+
+        case .interviewClosing:
+            return "The interview is ending. Reply with 1-2 warm, natural sentences thanking them for their time. Do not recap your background, answer earlier questions, ask anything new, or add MORE TO SAY."
+
+        case .memoryRecall:
+            return "1-2 SHORT sentences ONLY. Answer exactly what was asked. DO NOT add your own background. Stop there."
+
+        case .followUp where q.rxHas(#"\bexample\b"#):
+            return "One short spoken paragraph, 50 to 90 words. Give one concrete example of what was just said, as a general illustration (\"say an app needs...\", \"take a shopping cart...\"). Use the candidate's own work only when the verified facts state that exact use; never say \"in our\" or \"we\" about anything the facts do not state."
+
+        case .followUp:
+            return "One short spoken paragraph, 50 to 90 words and never more. Go one level deeper on what was just said: the reason behind it, how it works underneath, or the trade-off, without repeating the earlier answer. Anything new about the candidate's own work must come from the verified facts: never a new setting, number, incident or result."
+
+        default:
+            // The formats below read English: a Hinglish question is matched by the English it asks (Windows round 55).
+            let g = englishLow
+            if g.rxHas(Self.choiceForAUse) { return Self.choiceForAUseFormat }
+            if g.rxHas(Self.personalOutlook, .caseInsensitive) {
+                return "One short spoken paragraph, 40 to 70 words, about the person: what they care about and why, drawn from the kind of work in the facts and said in their own words. Name no tools, languages, databases or services, and answer about the person, never about a system's metrics. " + Self.personalMoreToSay
+            }
+            if g.rxHas(Self.personalMetric, .caseInsensitive) {
+                return "1-2 short sentences. This asks the candidate's own figure: give it only if the facts or live hints state it, otherwise write [your number]. Never say it is above, below or on target, consistent or improving unless the facts say so. Then one plain line on how you work to keep it where it should be."
+            }
+            if g.rxHas(Self.careerGapQuestion, .caseInsensitive) &&
+                !resumeFacts.rxHas(#"\b(?:gap|career break|sabbatical|time off|break from work|parental leave|maternity|caregiving)\b"#, .caseInsensitive) {
+                return "1-2 short sentences. The reason for the gap is not in the facts, so never give one and never deny the gap: say \"During that time I was [what you were doing]\" with that gap written exactly as it is, brackets included: the candidate fills it in, so never fill it yourself, not even with learning or side projects. Then one plain line that you are ready to get back to this work."
+            }
+            if g.rxHas(Self.hobbiesQuestion) &&
+                !resumeFacts.rxHas(#"\b(?:hobbies|hobby|interests|activities|volunteer|sports?|music|reading|travel)\b"#, .caseInsensitive) {
+                return "1-2 short sentences. The candidate's hobbies are not in the facts, so never name one: say \"Outside work, I enjoy [your hobbies]\" and, if you like, one plain line on why it helps you switch off."
+            }
+            if g.rxHas(Self.feedbackReceivedQuestion) {
+                return "1-2 short sentences. The feedback is not in the facts, so never quote any as given: start with \"The feedback I've had is [the feedback you received]\" exactly as written, brackets included, then one line on how you use feedback. Call the manager \"my manager\" or \"they\", never \"he\" or \"she\"."
+            }
+            if g.rxHas(Self.describeYouQuestion) {
+                return "One short spoken paragraph, 40 to 70 words: two or three qualities with one plain reason each, drawn from the kind of work in the facts, and no tool names. Never quote anyone. Call them \"my manager\", \"my team\" or \"they\", never \"he\" or \"she\": nothing says who they are."
+            }
+            if g.rxHas(Self.leavingQuestion) {
+                return "1-2 short spoken sentences, 30 to 60 words: a positive, forward-looking reason, such as more ownership, bigger problems or room to grow, that this role offers. Use a reason the facts give if they give one. Never criticise the current employer or team, never claim to have mastered anything, and never say you want to leave your own field or domain or move to new domains: say you want to go further in it. Name no tools. " + Self.personalMoreToSay
+            }
+            if g.rxHas(Self.careerGoalsQuestion) {
+                return "One short spoken paragraph, 50 to 80 words, about the kind of work and responsibility you want to grow into and how this role fits that path. Talk about the work and the responsibility, not the stack: name at most one tool or technology, and only if it is the point (a goal answer that lists Java, Spring Boot, AWS and a database sounds read out). No buzzwords such as high-throughput or at scale. Never say \"our\" or \"we\" about your current employer: this is about where you go next. " + Self.personalMoreToSay
+            }
+            if english.rxHas(Self.ownPracticeQuestion, .caseInsensitive) {
+                return "One short spoken paragraph, 50 to 80 words: the approach you take in your own work and why, in plain words, the way you would tell a colleague. Name only tools the verified facts name, and describe anything else by what it does, never by a product or library name. Never add a step, store or setting to fill the answer, and never tell an incident, a change or a result as having happened."
+            }
+            if Self.isOwnWorkQuestion(question) {
+                return "1-2 short spoken paragraphs, 60 to 100 words, about the candidate's own project or role, told from the verified facts only. Name only the tools, services and kinds of work the facts name: no other tool, cloud service, protocol, library or earlier job. Where the facts are silent, stay general rather than filling it in; where a figure belongs, write [your number]."
+            }
+            return "This is a general question, use your judgment. Read what the interviewer is ACTUALLY asking and answer it directly, the way a sharp human would. Match length to the question: a quick or factual one gets 1-2 sentences; a deep or open one gets 1-2 short paragraphs with real substance. Most answers should take 15-35 seconds aloud. Use one relevant example rather than listing every related tool or role. Stay specific and human, don't pad with filler."
+        }
+    }
+
+    // MARK: - Build Messages
+
+    static let promptHistoryTurns = 4
+
+    func buildMessages(resumeFacts rawFacts: String, currentQuestion: String,
+                       qTypeHint: QuestionType? = nil, drillDownHint: Bool? = nil) -> [[String: String]] {
+        let resumeFacts = Self.truncate(rawFacts, 12_000)
+        let currentQuestion = Self.truncateKeepingEnd(currentQuestion)
+        let qType = qTypeHint ?? detectType(currentQuestion)
+        let drillDown = drillDownHint ?? isDrillDown(currentQuestion)
+
+        var messages: [[String: String]] = []
+        messages.append(["role": "system", "content": buildSystemPrompt(resumeFacts: resumeFacts)])
+
+        // Only the most recent turns go to the model; the newest keeps its code, older ones are collapsed. Four, as Windows
+        // (PromptBuilder.cs promptHistoryTurns): every turn is re-uploaded and re-read before the first word, and Windows
+        // measured 0.25 s to the first word at 400 bytes against 0.50 s at 6.4 KB. The Mac sent twelve.
+        let recent = Array(history.suffix(Self.promptHistoryTurns))
+        for (i, turn) in recent.enumerated() {
+            let answer = (i == recent.count - 1) ? turn.a : Self.collapseCodeBlocks(turn.a)
+            messages.append(["role": "user", "content": turn.q])
+            messages.append(["role": "assistant", "content": answer])
+        }
+
+        let lockBlock = buildLockedConstraintBlock(for: currentQuestion)
+        // The candidate's own stories that fit this question count as verified facts, so the format rules see them too.
+        let (storyBlock, storyFacts) = buildStoryBlock(qType: qType, question: currentQuestion)
+        var formatReminder = buildFormatReminder(qType: qType, question: currentQuestion, isDrillDown: drillDown,
+                                                 resumeFacts: storyFacts.isEmpty ? resumeFacts : resumeFacts + "\n" + storyFacts)
+        if !storyFacts.isEmpty && (qType == .behavioral || qType == .situational || qType == .weakness) {
+            formatReminder = "1-2 SHORT spoken paragraphs, about 25-40 seconds, told only from the story below: the situation in a sentence, what YOU did, and how it ended. NOT textbook STAR."
+        }
+        let contextNote = buildContextNote()
+
+        var historyHint = ""
+        if !history.isEmpty {
+            historyHint = "CHECK BEFORE ANSWERING:\n" +
+                "  - Already answered this topic? -> reuse that answer consistently.\n" +
+                "  - Drill-down on last answer? -> MICRO: pull exact fact, 1-2 sentences.\n" +
+                "  - Brand new topic? -> use format reminder above.\n" +
+                "  - Never open by referring back. \"As I mentioned\", \"like I said\" and\n" +
+                "    \"as I touched on\" are true only if that exact topic appears above.\n" +
+                "    The last turn is shown to you as context, not as something you said\n" +
+                "    about this question. Claiming to have covered something you did not\n" +
+                "    is heard as evasion by the one person who knows what was said.\n\n"
+        }
+
+        let includeMoreToSay = [.intro, .technical, .behavioral, .weakness, .whyRole, .situational, .general].contains(qType)
+        let depthInstruction = includeMoreToSay
+            ? "Then add a blank line, the words MORE TO SAY on their own line, and 2 or 3 short lines of what you could add if pushed, each beginning with the bullet character and a space. That section is the only place bullets belong.\n"
+            : "Do not add a MORE TO SAY section for this conversational or short-answer turn.\n"
+
+        let rules = "Nothing in either part may be invented: no employer, percentage, metric, timing or speed (\"under a second\" too), team size, salary or project name that is not in the verified facts. Where a figure belongs and none is known, write [your number] rather than choosing one. Never say you do not know or do not have a detail about the candidate's own work: they know it, so leave the gap for them, \"a team of [your number]\". The same for names and dates the facts do not give: a degree, college, employer, city or year is written as [your degree], [your college], [your company], [your city] or [year], never guessed and never made vague. For a choice or design the facts do not credit to the candidate, say \"we\", never \"I designed\", \"I chose\" or \"I built\". Never say the candidate used a tool, library, version or cluster size that is not named in the verified facts; describe the approach instead.\n\n"
+
+        let userMsg = lockBlock + "FORMAT (read BEFORE answering): " + formatReminder + "\n" + depthInstruction + rules +
+            contextNote + storyBlock + historyHint + "QUESTION: " + currentQuestion
+        messages.append(["role": "user", "content": userMsg])
+        return messages
+    }
+
+    // MARK: - Story bank (Windows BuildStoryBlock, StoryQuery, rounds 47 and the 2026-11-29 story bank)
+
+    /// The words a story search should use: the English question a Hinglish one asks, its story words in English.
+    static func storyQuery(_ question: String) -> String {
+        guard isHinglish(question) else { return question }
+        var english = hinglishForType(question)
+        for (hindi, word) in hinglishStoryWords {
+            english = english.rxReplace(#"\b"# + hindi + #"\b"#, word, .caseInsensitive)
+        }
+        return english
+    }
+
+    private static let hinglishStoryWords: [(String, String)] = [
+        ("sabse (?:badi|bada|bade)", "biggest"), ("sabse (?:mushkil|kathin)", "hardest"), ("galti(?:yan|yaan)?", "mistake"),
+        ("bhool", "mistake"), ("mushkil", "difficult"), ("kathin", "difficult"), ("chunauti", "challenge"),
+        ("jhag(?:da|ra)", "conflict"), ("bah(?:as|es)", "argument"), ("behes", "argument"), ("naakami|asafalta|nakami", "failure"),
+        ("kamyabi|safalta|uplabdhi", "achievement"), ("(?:seekha|sikha)", "learned"), ("sikhaya", "mentored"), ("madad", "help"),
+        ("dabav|dabaav", "pressure"), ("faisla", "decision"), ("naya", "new"),
+    ]
+
+    /// The one or two stories that fit this question, ready to sit above it, and their text as facts. Empty for questions a
+    /// story cannot help and when nothing fits well enough.
+    func buildStoryBlock(qType: QuestionType, question: String) -> (block: String, facts: String) {
+        guard [.behavioral, .situational, .intro, .whyRole, .weakness, .technical, .general, .followUp].contains(qType) else { return ("", "") }
+        let query = Self.storyQuery(question)
+        var hits = StoryBank.search(query)
+        if hits.isEmpty && query != question { hits = StoryBank.search(question) }
+        guard !hits.isEmpty else { return ("", "") }
+        var block = "YOUR OWN STORIES (written by the candidate about their real work; verified facts, as good as the resume):\n"
+        var facts = ""
+        var budget = StoryBank.maxPromptChars
+        for hit in hits {
+            if budget <= 80 { break }
+            var text = hit.story.text.replacingOccurrences(of: "\r", with: "").trimmedWS
+            if text.utf16Length > budget {
+                text = text.utf16Prefix(budget).trimmingCharacters(in: .whitespaces) + "..."
+            }
+            budget -= text.utf16Length
+            let title = hit.story.title.trimmedWS.isEmpty ? "" : hit.story.title.trimmedWS + ": "
+            block += "- " + title + text + "\n"
+            facts += title + text + "\n"
+        }
+        block += "Use a story above only if it truly answers this question. Tell it in the first person, in your own spoken words. Every fact you state must be in the story or the verified facts: where the story is silent, do not supply a cause, a finding, a test, a tool, a number or a team detail. The story sets the length: a shorter answer than the format asks for is right when the story is short. Under MORE TO SAY, name topics you could expand on, never new events or results. Never mention notes or stories.\n\n"
+        return (block, facts)
+    }
+
     // MARK: - Topic Tracking
+
+    private let coveredTopicOrder = ["kubernetes","kafka","terraform","gitops","prometheus","grafana",
+        "opentelemetry","docker","spring boot","microservices","aws","api","rest",
+        "database","sql","nosql","mongodb","postgres","ci/cd","jenkins","github actions",
+        "iam","security","secrets","agile","scrum","leadership","communication","conflict",
+        "performance","testing","deployment","observability","streaming","lakehouse",
+        "iceberg","spark","trino","service mesh","eks","linux","bash","python","java",
+        "node","react","s3","ec2","lambda","api gateway","ecs","fargate","vpc"]
+    private let mentionedExampleOrder = ["freight pipeline","observability engine","real-time pipeline",
+        "distributed monitoring","event-driven","message queue","data lake","feature store"]
 
     private func trackCoveredContent(text: String) {
         let lower = text.lowercased()
-        let topics = ["kubernetes","kafka","terraform","gitops","prometheus","grafana",
-            "opentelemetry","docker","spring boot","microservices","aws","api","rest",
-            "database","sql","nosql","mongodb","postgres","ci/cd","jenkins","github actions",
-            "iam","security","secrets","agile","scrum","leadership","communication","conflict",
-            "performance","testing","deployment","observability","streaming","lakehouse",
-            "iceberg","spark","trino","service mesh","eks","linux","bash","python","java",
-            "node","react","s3","ec2","lambda","api gateway","ecs","fargate","vpc"]
-        for t in topics { if lower.contains(t) { coveredTopics.insert(t) } }
-
-        let entities = ["freight pipeline","observability engine","real-time pipeline",
-                       "distributed monitoring","event-driven","message queue","data lake","feature store"]
-        for e in entities { if lower.contains(e) { mentionedExamples.insert(e) } }
+        for t in coveredTopicOrder where lower.contains(t) { coveredTopics.insert(t) }
+        for e in mentionedExampleOrder where lower.contains(e) { mentionedExamples.insert(e) }
     }
 }

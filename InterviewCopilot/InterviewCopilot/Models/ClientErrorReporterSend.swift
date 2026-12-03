@@ -9,7 +9,13 @@ extension ClientErrorReporter {
     private static let lock = NSLock()
 
     /// Every engine output line passes through here; only allowlisted technical lines are kept (the last 40).
+    nonisolated(unsafe) private static var heard = HeardCounts()
+
+    /// The engine has (re)started: what was heard is counted again from zero.
+    static func resetHeardCounts() { lock.withLock { heard = HeardCounts() } }
+
     static func noteEngineLine(_ line: String) {
+        if lock.withLock({ heard.note(line) }) { return }
         guard let kept = technicalLine(line) else { return }
         lock.withLock {
             engineTail.append(kept)
@@ -36,7 +42,7 @@ extension ClientErrorReporter {
         let arch = "x86_64"
         #endif
         let os = "macOS \(v.majorVersion).\(v.minorVersion).\(v.patchVersion) \(arch)"
-        let tail = lock.withLock { engineTail }
+        let tail = lock.withLock { detailTail(engineTail, heard) }
         let user = UserSession.shared.isLoggedIn ? UserSession.shared.email : ""
         guard let req = request(backendUrl: AppConfig.backendUrl,
                                 payload: payload(kind: kind, message: message, version: version, os: os,

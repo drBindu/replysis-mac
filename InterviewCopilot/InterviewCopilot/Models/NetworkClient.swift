@@ -47,8 +47,10 @@ class NetworkClient {
 
     // MARK: - AI Stream
 
+    /// - Parameter onUsedEarly: called (before the first word) when the answer came from the request asked early.
     func streamAnswer(question: String, resume: String, provider: String,
                       messages: [[String: String]],
+                      onUsedEarly: (() -> Void)? = nil,
                       onToken: @escaping (String) -> Void,
                       onDone: @escaping () -> Void,
                       onError: @escaping (String) -> Void) {
@@ -56,24 +58,157 @@ class NetworkClient {
             onError("Invalid URL"); return
         }
 
+        // Measure what we are actually asking the server to read. Time-to-first-token is
+        // dominated by prefill, and prefill is proportional to prompt size — so "the model is
+        // slow" and "we are sending it too much" are indistinguishable without this number.
+        let body = Self.answerBody(question: question, resume: resume, provider: provider, messages: messages)
+        let resumeKB = Double(resume.utf8.count) / 1024
+        let histKB = Double(messages.reduce(0) { $0 + ($1["content"]?.utf8.count ?? 0) }) / 1024
+        dlog(String(format: "PAYLOAD: %.1fKB total — resume %.1fKB, %d history messages %.1fKB, question %d chars",
+                    Double(body?.count ?? 0) / 1024, resumeKB, messages.count, histKB, question.count),
+             tag: "PERF")
+        // Asked already, with exactly these bytes: that request is used instead of a second one (Windows TakeEarlyAsk).
+        let early = body.flatMap { takeEarlyAsk(body: $0) }
+        // Real-time SSE streaming with mid-interview resilience (see streamSSE).
+        streamSSE(url: url, body: body, firstWordLimit: RecoveryPolicy.answerFirstWordLimit, early: early, onUsedEarly: onUsedEarly,
+                  onToken: onToken, onDone: onDone, onError: onError)
+    }
+
+    /// The answer request's body. Keys sorted, so the request asked early and the one sent when the question is confirmed are
+    /// the same bytes whenever they carry the same question, messages and resume (a dictionary's own order is not fixed).
+    nonisolated static func answerBody(question: String, resume: String, provider: String, messages: [[String: String]]) -> Data? {
         let payload: [String: Any] = [
             "question": question,
             "resume": resume,
             "provider": provider,
             "messages": messages
         ]
-        // Measure what we are actually asking the server to read. Time-to-first-token is
-        // dominated by prefill, and prefill is proportional to prompt size — so "the model is
-        // slow" and "we are sending it too much" are indistinguishable without this number.
-        let body = try? JSONSerialization.data(withJSONObject: payload)
-        let resumeKB = Double(resume.utf8.count) / 1024
-        let histKB = Double(messages.reduce(0) { $0 + ($1["content"]?.utf8.count ?? 0) }) / 1024
-        dlog(String(format: "PAYLOAD: %.1fKB total — resume %.1fKB, %d history messages %.1fKB, question %d chars",
-                    Double(body?.count ?? 0) / 1024, resumeKB, messages.count, histKB, question.count),
-             tag: "PERF")
-        // Real-time SSE streaming with mid-interview resilience (see streamSSE).
-        streamSSE(url: url, body: body, firstWordLimit: RecoveryPolicy.answerFirstWordLimit,
-                  onToken: onToken, onDone: onDone, onError: onError)
+        return try? JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys])
+    }
+
+    /// One answer request, built the same way for every send (the early one adds X-Answer-Hold).
+    nonisolated private static func answerRequest(url: URL, body: Data?, gzipped: Data?, token: String, deviceId: String,
+                                                  holdId: String? = nil) -> URLRequest {
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.setValue("text/event-stream", forHTTPHeaderField: "Accept")
+        req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        // Sent alongside the token unconditionally — the backend only consults this
+        // for the free-trial-without-sign-in path, and ignores it whenever the
+        // Authorization header carries a valid Firebase token (see IdentityResolverService).
+        req.setValue(deviceId, forHTTPHeaderField: "X-Device-Id")
+        if let holdId { req.setValue(holdId, forHTTPHeaderField: "X-Answer-Hold") }
+        if let gzipped {
+            req.httpBody = gzipped
+            req.setValue("gzip", forHTTPHeaderField: "Content-Encoding")
+        } else {
+            req.httpBody = body
+        }
+        return req
+    }
+
+    // MARK: - Asking early (hold and go, Windows MAC_CATCHUP 2026-11-29)
+    //
+    // The request for a question Auto has just heard end goes out while Auto is still confirming it, with header
+    // X-Answer-Hold. The server makes the answer and holds it, writing nothing, until POST /api/v1/interview/ask/go with
+    // the same id. When the question then sent is byte for byte this request, the app says go and reads that answer;
+    // anything else drops it, and a hold with no go for 3 s ends with nothing written and the charge refunded. Held on the
+    // server rather than cancelled by the app: writes into a connection the app closed can succeed for a round trip,
+    // enough to count a cut off answer as delivered, so cancelling alone could charge.
+
+    /// Set when the warm-up ping comes back with header X-Answer-Hold. An older server would stream an early answer at once,
+    /// and one dropped after that could be charged, so nothing is asked early until this is seen.
+    private(set) var serverHoldsAnswers = false
+
+    /// The response headers and the stream of an answer request, handed from the early request to the answer that uses it.
+    nonisolated struct AnswerResponse: @unchecked Sendable {
+        let bytes: URLSession.AsyncBytes
+        let response: URLResponse
+    }
+
+    nonisolated final class EarlyAsk: @unchecked Sendable {
+        let holdId = UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased()
+        let body: Data
+        /// What it was asked for (the transcript Auto read), so a change can be told apart.
+        let key: String
+        let startedAt = Date()
+        var work: Task<AnswerResponse, Error>?
+        private let lock = NSLock()
+        private var landed = false
+        init(body: Data, key: String) { self.body = body; self.key = key }
+        /// The response headers came back, or the request failed.
+        var isDone: Bool { lock.withLock { landed } }
+        func markDone() { lock.withLock { landed = true } }
+        var ageMs: Int { Int(Date().timeIntervalSince(startedAt) * 1000) }
+        /// Cancels it and closes its connection when it lands: closing the response is what ends the answer on the server.
+        func close() {
+            guard let work else { return }
+            work.cancel()
+            Task.detached { if let r = try? await work.value { r.bytes.task.cancel() } }
+        }
+    }
+
+    private(set) var earlyAsk: EarlyAsk?
+
+    /// Sends the early request now. The caller has checked everything else (signed in, a holding server, the limits).
+    func askEarly(body: Data, key: String) {
+        guard let url = URL(string: "\(AppConfig.backendUrl)/api/v1/interview/ask") else { return }
+        if earlyAsk != nil { dropEarlyAsk("the question changed") }
+        let ask = EarlyAsk(body: body, key: key)
+        let gzipped = Self.gzipRefused ? nil : Gzip.compress(body)
+        let req = AppIdentity.label(Self.answerRequest(url: url, body: body, gzipped: gzipped, token: UserSession.shared.idToken,
+                                                       deviceId: DeviceIdentity.current, holdId: ask.holdId))
+        let session = self.session
+        ask.work = Task.detached(priority: .userInitiated) {
+            defer { ask.markDone() }
+            let (bytes, response) = try await session.bytes(for: req)
+            return AnswerResponse(bytes: bytes, response: response)
+        }
+        earlyAsk = ask
+        dlog("PREFETCH: asked early; used only if the question sent is the same", tag: "NET")
+        // The early request has the warm connection; the go may need another, opened now rather than then.
+        warmUp()
+    }
+
+    /// Drops the early request, if any, and closes its connection.
+    func dropEarlyAsk(_ reason: String) {
+        guard let ask = earlyAsk else { return }
+        earlyAsk = nil
+        ask.close()
+        dlog("PREFETCH: early request dropped after \(ask.ageMs)ms: \(reason)", tag: "NET")
+        warmUp()
+    }
+
+    /// The early request, when it is for exactly these bytes and young enough; otherwise it is dropped.
+    private func takeEarlyAsk(body: Data) -> EarlyAsk? {
+        guard let ask = earlyAsk else { return nil }
+        if ask.body == body && ask.ageMs <= AutoTurnDetector.prefetchMaxAgeMs {
+            earlyAsk = nil
+            return ask
+        }
+        dropEarlyAsk(ask.body == body ? "too old" : "the question sent was different")
+        return nil
+    }
+
+    /// Tells the server to send the answer it holds. The HTTP status, 0 when it could not be sent, -1 when interrupted.
+    nonisolated private static func sendGo(holdId: String, token: String, deviceId: String, session: URLSession) async -> Int {
+        guard let url = URL(string: "\(AppConfig.backendUrl)/api/v1/interview/ask/go") else { return 0 }
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        if !token.isEmpty { req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
+        req.setValue(deviceId, forHTTPHeaderField: "X-Device-Id")
+        req.setValue(holdId, forHTTPHeaderField: "X-Answer-Hold")
+        req.timeoutInterval = 10
+        do {
+            let (_, response) = try await session.data(for: AppIdentity.label(req))
+            return (response as? HTTPURLResponse)?.statusCode ?? 0
+        } catch {
+            if Task.isCancelled { return -1 }
+            let note = "NET: go for the early answer failed: \(error.localizedDescription)"
+            Task { @MainActor in dlog(note, tag: "NET") }
+            return 0
+        }
     }
 
     // MARK: - Screen cache
@@ -254,6 +389,7 @@ class NetworkClient {
     private static let answerRetryDelay: UInt64 = 250_000_000
 
     private func streamSSE(url: URL, body: Data?, firstWordLimit: TimeInterval? = nil,
+                           early: EarlyAsk? = nil, onUsedEarly: (() -> Void)? = nil,
                            onToken deliverToken: @escaping (String) -> Void,
                            onDone deliverDone: @escaping () -> Void,
                            onError deliverError: @escaping (String) -> Void) {
@@ -304,24 +440,59 @@ class NetworkClient {
                 if Task.isCancelled || gate.isFinished { return }
                 // Read the freshest token each attempt (it may have just been refreshed).
                 let token = (attempt == 0 && !waitForRefresh) ? firstToken : await MainActor.run { UserSession.shared.idToken }
-                var req = URLRequest(url: url)
-                req.httpMethod = "POST"
-                req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-                req.setValue("text/event-stream", forHTTPHeaderField: "Accept")
-                req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-                // Sent alongside the token unconditionally — the backend only consults this
-                // for the free-trial-without-sign-in path, and ignores it whenever the
-                // Authorization header carries a valid Firebase token (see IdentityResolverService).
-                req.setValue(deviceId, forHTTPHeaderField: "X-Device-Id")
-                if sendPlain || gzipped == nil {
-                    req.httpBody = body
-                } else {
-                    req.httpBody = gzipped
-                    req.setValue("gzip", forHTTPHeaderField: "Content-Encoding")
-                }
+                let req = Self.answerRequest(url: url, body: body, gzipped: (sendPlain || gzipped == nil) ? nil : gzipped,
+                                             token: token, deviceId: deviceId)
                 do {
                     let sentAt = Date()
-                    let (bytes, response) = try await session.bytes(for: AppIdentity.label(req), delegate: AnswerTimingDelegate())
+                    let bytes: URLSession.AsyncBytes, response: URLResponse
+                    if attempt == 0, let early {
+                        // The server made the answer and is holding it: say go. 404 means it holds nothing for this id (the
+                        // go can overtake the early request on a slow line, so it is tried twice more, 150 ms apart); then the
+                        // question is asked the normal way. Anything else waits for the held answer.
+                        var go = await Self.sendGo(holdId: early.holdId, token: token, deviceId: deviceId, session: session)
+                        var retries = 0
+                        while AutoTurnDetector.retriesGo(status: go, retriesDone: retries, earlyStillOut: !early.isDone),
+                              !Task.isCancelled, !gate.isFinished {
+                            try? await Task.sleep(nanoseconds: UInt64(AutoTurnDetector.goRetryDelayMs) * 1_000_000)
+                            if Task.isCancelled || gate.isFinished { break }
+                            go = await Self.sendGo(holdId: early.holdId, token: token, deviceId: deviceId, session: session)
+                            retries += 1
+                        }
+                        // Interrupted while saying go: the held answer may already be on its way into that connection, and
+                        // left open it would be streamed in full and counted as delivered.
+                        if Task.isCancelled || gate.isFinished || go < 0 {
+                            early.close()
+                            onMain { dlog("PREFETCH: interrupted while saying go; the early connection is closed", tag: "NET") }
+                            return
+                        }
+                        if go == 404 {
+                            early.close()
+                            onMain { dlog("PREFETCH: the early answer was no longer held; asking the normal way", tag: "NET") }
+                            (bytes, response) = try await session.bytes(for: AppIdentity.label(req), delegate: AnswerTimingDelegate())
+                        } else {
+                            let held: AnswerResponse
+                            do {
+                                guard let work = early.work else { throw URLError(.unknown) }
+                                held = try await withTaskCancellationHandler { try await work.value } onCancel: { early.close() }
+                            } catch {
+                                if Task.isCancelled || gate.isFinished { early.close(); return }
+                                // Not sent again: a POST that may have been charged is never repeated.
+                                let note = "PREFETCH: the early request failed: \(error.localizedDescription)"
+                                onMain { dlog(note, tag: "NET") }
+                                onMain { onError("NOT_THROUGH") }
+                                return
+                            }
+                            if Task.isCancelled || gate.isFinished { early.close(); return }
+                            (bytes, response) = (held.bytes, held.response)
+                            let age = early.ageMs, goStatus = go
+                            onMain {
+                                dlog("PREFETCH: used the request asked \(age)ms earlier (go: HTTP \(goStatus))", tag: "NET")
+                                onUsedEarly?()
+                            }
+                        }
+                    } else {
+                        (bytes, response) = try await session.bytes(for: AppIdentity.label(req), delegate: AnswerTimingDelegate())
+                    }
                     let headersAt = Date().timeIntervalSince(sentAt)
                     if let http = response as? HTTPURLResponse {
                         // A server that cannot read a compressed body says so BEFORE it charges
@@ -507,6 +678,14 @@ class NetworkClient {
             let started = Date()
             let reply = try? await session.data(for: AppIdentity.label(req))
             let ms = Int(Date().timeIntervalSince(started) * 1000)
+            // Any reply also says whether this server holds early answers until go (Windows _serverHoldsAnswers).
+            if let http = reply?.1 as? HTTPURLResponse {
+                let holds = http.value(forHTTPHeaderField: "X-Answer-Hold") != nil
+                if holds != serverHoldsAnswers {
+                    serverHoldsAnswers = holds
+                    dlog("NET: the answer server \(holds ? "holds early answers until go" : "does not hold early answers")", tag: "NET")
+                }
+            }
             warmPings += 1
             if reply == nil { warmFailed += 1 }
             dlog("NET: keep-warm ping \(warmPings): \(reply == nil ? "FAILED" : "\(ms) ms") (\(warmFailed) failed so far)", tag: "NET")

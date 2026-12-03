@@ -37,10 +37,9 @@ enum DeveloperOverrides {
     /// REPLYSIS_TEST_USER=alice  -> the fake signed-in person has this id, so account switching can be tested.
     static let testUser: String? =
         backendURL == nil ? nil : ProcessInfo.processInfo.environment["REPLYSIS_TEST_USER"]
-    /// REPLYSIS_DATA_DIR=/tmp/x  -> the app's data folder, so a test never touches the real one.
-    /// Only while a fake server is in use.
-    static let dataFolder: String? =
-        backendURL == nil ? nil : ProcessInfo.processInfo.environment["REPLYSIS_DATA_DIR"]
+    /// REPLYSIS_DATA_DIR=/tmp/x  -> the app's data folder, so a test never touches the real one. See testDataFolder: any
+    /// test run of a Debug build gets a throwaway folder even when the script forgot to name one.
+    static let dataFolder: String? = testDataFolder(environment: ProcessInfo.processInfo.environment)
     /// REPLYSIS_SCREEN_IMAGE=/tmp/screen.png  -> every screen read uses this picture instead of the real screen,
     /// so the screen path can be tested end to end with no permission prompt and no window. Only while a fake
     /// server is in use. REPLYSIS_SCREEN_TARGET names the window it stands for.
@@ -80,6 +79,18 @@ enum DeveloperOverrides {
     static let testUser: String? = nil
     static let dataFolder: String? = nil
     #endif
+
+    /// The data folder a Debug build uses, or nil for the person's real one. A test run is any launch with a REPLYSIS_
+    /// setting (a fake server, a flow script, headless...). It ALWAYS gets REPLYSIS_DATA_DIR or, when the script did not name
+    /// one, a throwaway folder: never the real ~/Library/Application Support/InterviewCopilot. On 2026-12-02 an old test
+    /// script ran with a fake account and no data folder, the app took the fake account for a different person and
+    /// cleared the owner's resume and interviews from the real folder.
+    static func testDataFolder(environment env: [String: String]) -> String? {
+        let isTestRun = env.keys.contains { $0.hasPrefix("REPLYSIS_") }
+        guard isTestRun else { return nil }
+        if let dir = env["REPLYSIS_DATA_DIR"], !dir.isEmpty, !dir.contains("/Library/Application Support/") { return dir }
+        return "/tmp/glass/lab/data-unnamed-test"
+    }
 
     /// True while a test is running against a fake server. The Keychain stays untouched.
     static var active: Bool { backendURL != nil }

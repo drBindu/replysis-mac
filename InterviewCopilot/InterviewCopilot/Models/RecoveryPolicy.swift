@@ -16,6 +16,14 @@ enum RecoveryPolicy {
         }
     }
 
+    /// Whether an answer to a sign-in request may still be taken in: it was asked as `askedAs` (the refresh token sent, or the
+    /// account the speech key was asked for) and that is still who is signed in. A refresh or a key that came back after a
+    /// sign-out wrote the signed-out person's sign-in back to the Keychain (signed in again at the next launch), and one that came
+    /// back after another person signed in put the first person's token under the second person's name.
+    static func answerStillApplies(askedAs: String, now current: String) -> Bool {
+        !askedAs.isEmpty && askedAs == current
+    }
+
     /// After a wake: is the speech key missing, of unknown age, or about to run out (under two minutes)?
     static func wakeNeedsFreshKey(key: String, expiry: Date?, now: Date) -> Bool {
         guard !key.isEmpty, let expiry else { return true }

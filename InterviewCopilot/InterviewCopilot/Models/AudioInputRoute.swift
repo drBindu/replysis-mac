@@ -45,6 +45,14 @@ enum MicChoice {
         return inputs.first(where: { !isNotAMic($0) })
     }
 
+    /// One line for the no-microphone report, so admin can tell a Mac that really has no input from a real microphone skipped as not
+    /// a mic (Windows MAC_CATCHUP 2026-11-16): ">>> INPUT device list: <name> (mic|not a mic); ...", device names only, at most 175
+    /// characters of list.
+    static func inputListLine(_ names: [String]) -> String {
+        let list = names.isEmpty ? "none" : names.map { "\($0) (\(isNotAMic($0) ? "not a mic" : "mic"))" }.joined(separator: "; ")
+        return ">>> INPUT device list: " + (list.count > 175 ? String(list.prefix(174)) + "…" : list)
+    }
+
     static func deviceName(_ id: AudioDeviceID) -> String? {
         var address = AudioObjectPropertyAddress(mSelector: kAudioObjectPropertyName,
                                                  mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)

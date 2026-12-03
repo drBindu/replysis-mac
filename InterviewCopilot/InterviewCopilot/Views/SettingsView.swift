@@ -35,7 +35,7 @@ struct SettingsView: View {
 
                         // One listening mode (Windows 1.0.45, CHANNEL 2026-11-13): the meeting and the microphone are always heard, and the
                         // interviewer is the one answered. No switch and no system audio only choice.
-                        settingsSection("LISTENING") {
+                        settingsSection("Listening") {
                             VStack(alignment: .leading, spacing: 10) {
                                 Text("Replysis hears the meeting through this Mac's sound and you through the microphone, and answers the interviewer. Your own words are not answered while an interviewer is speaking; practising alone, your questions are. Headphones, earphones and AirPods work, even when you connect them during an interview.")
                                     .font(.system(size: 11))
@@ -46,7 +46,7 @@ struct SettingsView: View {
 
                         // The engine hears ONLY this language, so it has to match the
                         // interview. Same list and codes as Windows.
-                        settingsSection("INTERVIEW LANGUAGE") {
+                        settingsSection("Interview language") {
                             VStack(alignment: .leading, spacing: 8) {
                                 Picker("", selection: Binding(get: { vm.transcriptLanguage },
                                                               set: { vm.setInterviewLanguage($0) })) {
@@ -84,7 +84,7 @@ struct SettingsView: View {
                             }
                         }
 
-                        settingsSection("PRIVACY") {
+                        settingsSection("Privacy") {
                             VStack(alignment: .leading, spacing: 8) {
                                 Toggle(isOn: Binding(get: { vm.cloudSyncEnabled },
                                                      set: { vm.setCloudSyncEnabled($0) })) {
@@ -106,7 +106,7 @@ struct SettingsView: View {
                             }
                         }
 
-                        settingsSection("PHONE") {
+                        settingsSection("Phone") {
                             VStack(alignment: .leading, spacing: 8) {
                                 Toggle(isOn: Binding(get: { vm.phoneOnly }, set: { vm.setPhoneOnly($0) })) {
                                     VStack(alignment: .leading, spacing: 2) {
@@ -124,7 +124,7 @@ struct SettingsView: View {
                         }
 
                         // Screen answers — the standing preference the toolbar used to hold.
-                        settingsSection("SCREEN ANSWERS") {
+                        settingsSection("Screen answers") {
                             VStack(alignment: .leading, spacing: 8) {
                                 Toggle(isOn: Binding(get: { vm.screenKeysEverywhere },
                                                      set: { vm.setScreenKeysEverywhere($0) })) {
@@ -169,7 +169,7 @@ struct SettingsView: View {
                         // (Zoom/Meet/Teams, QuickTime). Default ON. Moved here (off the main
                         // header) so the toolbar stays clean; this is a set-once preference,
                         // not something toggled mid-interview.
-                        settingsSection("STEALTH MODE") {
+                        settingsSection("Stealth mode") {
                             VStack(alignment: .leading, spacing: 8) {
                                 audioModeRow(
                                     title: "Stealth ON (Recommended)",
@@ -188,7 +188,7 @@ struct SettingsView: View {
                         // (avatar → Window opacity slider), so it's not duplicated here.
 
                         // About
-                        settingsSection("ABOUT") {
+                        settingsSection("About") {
                             VStack(alignment: .leading, spacing: 6) {
                                 infoRow("Version", Self.appVersion)
                                 infoRow("Backend", AppConfig.backendUrl)

@@ -225,7 +225,11 @@ struct AutoTurnDetector {
     static func stripLeadingPleasantries(_ text: String) -> String {
         let withoutTakeBacks = strippingTakeBacks(text)
         if withoutTakeBacks != text { return stripLeadingPleasantries(withoutTakeBacks) }
-        return stripGreetings(text)
+        let greeted = stripGreetings(text)
+        // "Can you hear me? Great. Tell me about yourself.": the call check and the acknowledgement in front go too, so the
+        // question is what is judged (Windows AutoTurnRules.DropLeadingAcknowledgements, 2026-11-29).
+        let dropped = InstantReplies.dropLeadingAcknowledgements(greeted)
+        return dropped != greeted && dropped.split(separator: " ").count >= 2 ? dropped : greeted
     }
 
     /// Taking back what was said just before the question ("Actually, wait. Skip that. What is
@@ -268,6 +272,10 @@ struct AutoTurnDetector {
                 let after = lead.dropFirst(o.count)
                 guard after.isEmpty || after.first == " " || after.first == "," ||
                       after.first == "." || after.first == "?" || after.first == "!" else { continue }
+                // A thanks followed by "for" or "to" is kept (Windows rounds 30 and 31): "Thank you for your time." is the
+                // goodbye, "Thanks to garbage collection..." is the topic. A whole "Thank you for that." goes later, with the
+                // other spoken lead-ins (PromptBuilder.dropSpokenLeadIn).
+                if o.hasPrefix("thank"), after.range(of: #"^ (?:so much |very much |a lot )?(?:for|to)\b"#, options: .regularExpression) != nil { continue }
                 out = trimmingFront(out.dropFirst(o.count))
                 changed = true
                 break
@@ -472,6 +480,58 @@ struct AutoTurnDetector {
     /// every answer (2026-11-13).
     static func speechFinalWaitNanos(tailMergesThisInterview: Int) -> UInt64 {
         tailMergesThisInterview > 0 ? 650_000_000 : 250_000_000
+    }
+
+    // ── Asking early, held by the server until go (Windows AutoTurnRules, MAC_CATCHUP 2026-11-29) ─────────────────────
+    //
+    // The confirmation above is the only wait that is ours, and the answer's own trip (about 0.4 s) used to start only after
+    // it. Now the request goes out at the first end signal, or as soon as a finished question settles, with header
+    // X-Answer-Hold. The server makes the answer and holds it, writing nothing, until POST /ask/go with the same id. It is
+    // used only when the question then sent is byte for byte the request already made; anything else drops it, and a hold
+    // with no go for 3 s ends with nothing written and the charge refunded. Only after the warm-up ping says the server holds.
+
+    /// Windows PrefetchMaxConfirmMs: only a short confirmation asks early. A long one (a slow speaker, after a tail) would
+    /// leave the early answer waiting until it is old.
+    static let prefetchMaxConfirmMs = 450
+    /// Windows PrefetchMaxAgeMs: an early request older than this is not used; the conversation may have moved on.
+    nonisolated static let prefetchMaxAgeMs = 2_000
+    /// Answers that must remain before an early request is made (it is charged until refunded, and could hold the last one).
+    static let earlyAskMinAnswersLeft = 3
+    /// Early requests a minute, under the server's 12 a minute for all answers together.
+    static let earlyAsksPerMinute = 6
+    /// How long a finished looking question must sit unchanged before it is asked ahead of the end signal.
+    static let askBeforeSignalStableMs = 150
+    /// A go answered 404 is tried twice more, this far apart: the go can overtake the early request on a slow line.
+    nonisolated static let goRetries = 2
+    nonisolated static let goRetryDelayMs = 150
+
+    /// Windows CanAskEarly: enough answers left, and at most six a minute. No "one a second" rule (it blocked a second try
+    /// after a 40 ms drop).
+    static func canAskEarly(unlimited: Bool, answersLeft: Int, recentAsks: [Date], now: Date) -> Bool {
+        if !unlimited && answersLeft < earlyAskMinAnswersLeft { return false }
+        let lastMinute = recentAsks.filter { now.timeIntervalSince($0) < 60 }.count
+        return lastMinute < earlyAsksPerMinute
+    }
+
+    /// Windows ShouldAskBeforeSignal: a question that plainly ended with a question mark, unchanged for 150 ms, and not the
+    /// tail of the previous question, is asked before the speech service says the speaker stopped. Flux updates every
+    /// 0.24 s, so 150 ms unchanged is the earliest honest "settled". Not once it is older than an early request may be.
+    static func shouldAskBeforeSignal(finished: Bool, isContinuation: Bool, question: String, unchangedFor: TimeInterval) -> Bool {
+        finished && !isContinuation
+            && question.trimmingCharacters(in: .whitespacesAndNewlines).hasSuffix("?")
+            && unchangedFor >= Double(askBeforeSignalStableMs) / 1000
+            && unchangedFor < Double(prefetchMaxAgeMs) / 1000
+    }
+
+    /// Windows ShouldAskEarly: at the end signal, for the quick path only (a plainly finished question whose confirmation
+    /// is short), and not a continuation.
+    static func shouldAskEarly(quickPath: Bool, isContinuation: Bool, confirmMs: Int) -> Bool {
+        quickPath && !isContinuation && confirmMs <= prefetchMaxConfirmMs
+    }
+
+    /// Whether a go that came back with this status is tried again (404 only, twice, while the early request is still out).
+    nonisolated static func retriesGo(status: Int, retriesDone: Int, earlyStillOut: Bool) -> Bool {
+        status == 404 && retriesDone < goRetries && earlyStillOut
     }
 
     static func isPlainlyFinished(_ text: String) -> Bool {
@@ -1044,6 +1104,15 @@ struct AutoTurnDetector {
                                         "mhm", "uh huh", "got it", "sure", "correct"]
         if backchannel.contains(normalized) { return false }
 
+        // Windows rounds 46, 19 and 37 (AutoTurnRules.IsLikelyCompleteQuestion): "Any example", "And the downside" heard
+        // without a question mark, and Hinglish questions ("Apna introduction do", "Java mein polymorphism kya hai"), waited
+        // for Space. Never "For example, ...": the candidate's own answers say it.
+        let core = PromptBuilder.stripLeadingDiscourse(q)
+        let coreWords = Self.hinglishWords(core)
+        if coreWords.count >= 2 && PromptBuilder.isShortFollowUp(core) && !core.rxHas(#"^\W*for example\b"#, .caseInsensitive) { return true }
+        if Self.isHinglishQuestionToCandidate(coreWords) { return true }
+        if Self.isHinglishInterviewQuestion(core) { return true }
+
         // A self-correction is only a REJECTION when it is all the speaker has said. The
         // transcript accumulates across a turn, so "no, no, I'm asking . you're looking
         // for C2C or W2 . are you there?" begins with a correction and then contains the
@@ -1153,4 +1222,61 @@ struct AutoTurnDetector {
         guard let last = q.last, last == "." || last == "!" else { return false }
         return words.count >= 5 && q.count >= 20
     }
+
+    // ── Hinglish questions in Auto (Windows AutoTurnRules, rounds 19 and 37) ──────────────────────────────────────────
+
+    static func hinglishWords(_ s: String) -> [String] { s.lowercased().rxMatches(#"[\p{L}\p{N}']+"#).map { $0.value } }
+
+    /// A Hinglish question or request to the candidate: all three of a Hindi "you", a Hindi question or request word, and a
+    /// topic word that is not everyday Hindi, so side talk ("Tum kya kar rahe ho yaar") stays unanswered (Windows round 19).
+    static func isHinglishQuestionToCandidate(_ words: [String]) -> Bool {
+        guard words.count >= 3 else { return false }
+        let you = words.contains { hinglishYou.contains($0) }
+        let asks = words.contains { hinglishAsk.contains($0) }
+        let topic = words.contains { $0.count >= 4 && !hinglishYou.contains($0) && !hinglishAsk.contains($0) && !everydayHindi.contains($0) }
+        return you && asks && topic
+    }
+
+    /// A Hinglish interview question with no Hindi "you" (Windows round 37): only the shapes PromptBuilder.hinglishForType
+    /// knows, and a "what is X" / "explain X" needs a topic that is not everyday talk ("Time kya hai" is left alone).
+    static func isHinglishInterviewQuestion(_ text: String) -> Bool {
+        let english = PromptBuilder.hinglishForType(text)
+        if english == text || english == "Are you able to do this?" { return false }
+        guard let topic = english.rxMatch(#"^(?:What is the difference between |What is |How does |Explain |Write |Tell me about (?!yourself|a time))(.+?)(?: work)?[?.]$"#) else { return true }
+        return hinglishWords(topic.g(1)).contains { w in
+            w.count >= 3 && !commonWords.contains(w) && !everydayHindi.contains(w) && !hinglishYou.contains(w) && !hinglishAsk.contains(w) && !sideTalkTopics.contains(w)
+        }
+    }
+
+    private static let sideTalkTopics: Set<String> = [
+        "time", "date", "din", "plan", "scene", "problem", "issue", "matter", "baat", "naam", "status", "update", "news",
+        "score", "match", "weather", "mausam", "price", "rate", "kimat", "keemat", "address", "khabar", "haal", "game",
+        "movie", "film", "song", "gaana", "khana", "chai", "coffee", "paani", "pani", "yeh", "woh", "isme", "usme", "iska",
+        "uska", "inka", "unka", "mummy", "papa", "bhaiya", "didi", "ghar", "office", "bhai", "and", "the",
+    ]
+    private static let hinglishYou: Set<String> = [
+        "aap", "aapka", "aapke", "aapki", "aapko", "aapne", "apna", "apne", "apni", "apko", "apka", "apke", "apki",
+        "tum", "tumhara", "tumhare", "tumhari", "tumne", "tumko", "tera", "tere", "teri",
+    ]
+    private static let hinglishAsk: Set<String> = [
+        "kya", "kyun", "kyon", "kaise", "kitna", "kitne", "kitni", "kab", "kaun", "kahan", "kaunsa", "konsa",
+        "batao", "bataiye", "bataye", "bataen", "samjhao", "samjhaiye", "samjhaye", "do", "dijiye", "dijie",
+        "kijiye", "karo", "likho", "likhiye", "dikhao", "dikhaiye", "bolo", "boliye",
+    ]
+    private static let everydayHindi: Set<String> = [
+        "kar", "rahe", "raha", "rahi", "mein", "main", "baare", "yaar", "bhai", "abhi", "accha", "acha", "theek", "thik",
+        "nahi", "nahin", "haan", "toh", "bhi", "aur", "wala", "wali", "wale", "chahiye", "pani", "khana", "ghar", "kuch",
+        "sab", "kaam", "hain", "hota", "hoti", "hote", "tha", "thi", "the", "gaya", "gayi", "liye", "saath", "pehle",
+        "baad", "aaj", "kal", "bahut", "zyada", "thoda", "sirf", "matlab", "waise", "ekdum", "bilkul", "sahi", "galat",
+        "kaha", "suno", "dekho", "chalo", "jaldi", "hello",
+    ]
+    private static let commonWords: Set<String> = [
+        "a", "an", "the", "and", "or", "but", "if", "so", "to", "of", "in", "on", "at", "by", "for", "with",
+        "from", "into", "about", "as", "is", "are", "was", "were", "be", "been", "am", "do", "does", "did",
+        "have", "has", "had", "can", "could", "would", "will", "should", "may", "might", "must",
+        "i", "i'm", "i've", "me", "my", "we", "our", "us", "you", "your", "you're", "they", "them", "their",
+        "it", "it's", "its", "this", "that", "these", "those", "what", "which", "who", "how", "when", "where",
+        "why", "there", "here", "not", "no", "yes", "all", "any", "some", "more", "most", "also", "just",
+        "than", "then", "very", "really", "work", "use", "used", "using", "like", "make", "get", "need",
+    ]
 }

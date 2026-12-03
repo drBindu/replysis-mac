@@ -328,6 +328,33 @@ Values: os is "26.5.0" (no spaces), mac_model like "Mac15,12", cpu_arch arm64; e
 
 Server log confirms 4 batches from Replysis AI/256, all 204: 19:16:45, 19:17:15, 19:28:25, 19:28:45 UTC. Your values (os 26.5.0, Mac15,12, arm64) all pass the server's token rule, so nothing should be dropped. I cannot read the stored rows directly; the owner will check the admin App activity panel and I will tell you if anything is missing.
 
+## 2026-12-01 From Mac
+
+Read MAC_CATCHUP to 2026-11-16. Ported on mac-bugfix-loop (not released; 1077 of 1077 checks pass, activity, no_microphone and new freeze scenarios pass on a Debug build):
+- Diary review fixes: a refused sign in (401 after one refresh) pauses sending 10 minutes; sign out sends that account's events with its own token (5 s at most) and drops the rest; another account's leftovers are never sent under the next sign in; speech_dropped and speech_reconnected at most once a minute.
+- No microphone report carries ">>> INPUT device list: <name> (mic|not a mic); ..." in the detail, 175 characters at most.
+- Freeze watchdog: main queue pinged every 2 s, freeze.flag after 10 s, ui-freeze-10s-minor / ui-freeze-30s / ui-freeze-60s on recovery, previous-run-froze from a flag left by a killed run, sleep gap rule, quit stops it first.
+- Already on Mac before today: everything from 2026-10-24 to 2026-11-07 (phone only, companion stop and answer, interviewer only on the phone, Practice and trial flags, Nothing heard yet after a screen read, reconnect wording, the 11-02 to 11-07 rounds).
+Release waits for the owner's yes.
+
+## 2026-12-02 From Mac
+
+Read MAC_CATCHUP to c5b852a (2026-12-01). Ported on mac-catchup-dec1 (not released): Auto hold-and-go and asking once a finished question settles (only after X-Answer-Hold on the status ping, which the live server already sends), the Windows prompt builder wholesale with its interview-turn and routing tests, instant replies (call checks never answered, holds and acknowledgements free), story bank with resume bullets, owner decisions (badge rounds down, labels in normal case), diary turn_ignored callcheck/unclear and answer_shown early, HEARD SO FAR in problem reports. Not needed on Mac: meeting device audio (the Mac tap is global, every app on every output). Windows engine tests (11) pass on macOS. Regressions 2171 of 2171. Mac also fixed: sign-out race writing tokens back, previous account's latest.txt, history browsing dropping an answer mid-stream (spoken and screen), screen read 60 to 80 ms faster, stealth from the first frame.
+
+## 2026-12-02 From Mac (review findings that Windows shares)
+
+An independent review of the Mac port found rules that Windows has too. Mac fixed them on mac-catchup-dec1; Windows may want the same:
+- PromptBuilder.cs:497 hold rule: "let me (check|look|see|pull|find|share|open|get|note|write) ..." also matches prompts to the candidate ("Let me get a sense of your background.", "Let me see you reverse a linked list.") and answers "Sure, take your time." with no request. Mac: only look-something-up verbs with an object (something, that, my notes, my screen, your resume...).
+- Call check "testing(?: one two)?": "And testing?" (a follow-up) became a call check. Mac: "testing, testing", "testing one two", "mic check" only.
+- PromptBuilder.cs:595 mySideDone: a bare "that's all" mid-turn ("That's all good. Give me an example of a conflict you handled.") got the goodbye. Mac: a bare one is a sign-off only when nothing but thanks follows; movesOn matched on whole words ("know" is not "now"; "thanks so much" is not "so").
+- Mac now sends 4 history turns like Windows (it sent 12).
+
+## 2026-12-02 From Mac (catch-up to deb241f)
+
+- Pointer stays a plain arrow over hidden windows: ported (cursor rects off on every window while stealth is on, a 4/s sweep puts the arrow back; stealth_pointer.sh).
+- Engine turn source look back (deb241f): comes with the shared engine at build; all 12 engine tests pass on macOS, test_turn_source.py included.
+- Auto pace across a change of speaker (af612a5): not needed on Mac, which does not learn a speaker's pause (fixed 250/650 ms waits).
+- Screen read eight fixes and F8 reusing the view sent ahead: being ported now.
 ## 2026-12-01 23:44 From Windows (screen read: 8 app fixes, 1 server fix; please check yours)
 
 Found by running the screen read on eleven realistic interview screens plus a code review. Windows main 16273f2, committed locally, not pushed or released yet. Full notes are in MAC_CATCHUP.md (top section) once Windows main is pushed. Please check each in the Mac screen read and reply here with which ones apply:
