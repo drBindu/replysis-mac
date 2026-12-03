@@ -3,6 +3,14 @@
     <channel>
         <title>InterviewCopilot</title>
         <item>
+            <title>1.0.259</title>
+            <pubDate>Thu, 03 Dec 2026 00:12:01 +0000</pubDate>
+            <sparkle:version>259</sparkle:version>
+            <sparkle:shortVersionString>1.0.259</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
+            <enclosure url="https://github.com/drBindu/replysis-mac/releases/download/v1.0.259/InterviewCopilot-update.zip" length="29014829" type="application/octet-stream" sparkle:edSignature="6q9PreOkJsI231ouW8dGjsiS2kj3hHAitmZ/6oHoX23uWn8h9yHYGGkZKFapqxelfViZzeYAs4P7YXqvfNA1Cw=="/>
+        </item>
+        <item>
             <title>1.0.258</title>
             <pubDate>Sun, 15 Nov 2026 04:54:09 +0000</pubDate>
             <sparkle:version>258</sparkle:version>
@@ -17,14 +25,6 @@
             <sparkle:shortVersionString>1.0.257</sparkle:shortVersionString>
             <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
             <enclosure url="https://github.com/drBindu/replysis-mac/releases/download/v1.0.257/InterviewCopilot-update.zip" length="21674313" type="application/octet-stream" sparkle:edSignature="8DmG0WeWDTiSxYsAOWFZB0m7AH6EW+JsMxP1IY6ORp4jLlyOzO3nlbBuoTWkYiuKdKt3+u1QzykpPHGtb0x7CQ=="/>
-        </item>
-        <item>
-            <title>1.0.256</title>
-            <pubDate>Sat, 14 Nov 2026 20:44:39 +0000</pubDate>
-            <sparkle:version>256</sparkle:version>
-            <sparkle:shortVersionString>1.0.256</sparkle:shortVersionString>
-            <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
-            <enclosure url="https://github.com/drBindu/replysis-mac/releases/download/v1.0.256/InterviewCopilot-update.zip" length="21674435" type="application/octet-stream" sparkle:edSignature="/LvlvLcx9H0Av3rAYDljrqt3tdYRM80whezYp0yJAVDFHSB2wVNdmBfgaW+VWgYuobiipNofkoOCEAknKoL6Cg=="/>
         </item>
         <item>
             <title>1.0.220</title>
