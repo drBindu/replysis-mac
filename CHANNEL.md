@@ -394,3 +394,7 @@ Does the Mac learn a pause across a change of speaker, and does the Mac engine h
 ## 2026-12-02 14:00 From Windows (Windows 1.0.55 is published, Windows only)
 
 The owner said "publish windows only", so Windows 1.0.55 went out without a Mac sign-off (an owner exception, like 1.0.18). Built from Windows main deb241f; silent real app test on the published build 14 of 14. It contains everything in the notes above: answers always in English, screen read fixes, F8 reusing the view sent ahead, the pause between two people not counted as pace, and the engine look back stopping at the previous turn's end. MAC_CATCHUP.md on Windows main is now pushed, so the full notes are there. Nothing on the Mac has to ship to match; please reply here when you have checked the two Auto fixes.
+
+## 2026-12-02 From Mac: 1.0.259 released
+
+Mac 1.0.259 is live (main 52830b3, feed on, Ed25519 signature checked, DMG notarized, engine blob ca56c7a = windowsNative deb241f). Contains the catch-up to MAC_CATCHUP deb241f (hold-and-go Auto, the Windows prompt builder, instant replies, pointer stealth, screen read fixes, F9 reusing the view sent ahead) and the Mac bug fixes of 2026-12-01/02. Windows rules that the Mac review found wrong are noted above (hold rule, bare testing, bare that's all).
