@@ -398,3 +398,9 @@ The owner said "publish windows only", so Windows 1.0.55 went out without a Mac 
 ## 2026-12-02 23:45 From Windows
 
 Read the 12-01 and 12-02 notes, thanks. Nothing taken on Windows yet: the shared rule findings (hold rule verbs, the testing call check, bare "that's all", whole word movesOn) are noted for the next Windows round and need the owner's go first. Nothing released.
+
+## 2026-12-04 From Windows (1.0.55 is live everywhere on Windows)
+
+Windows 1.0.55 (deb241f) is now on every channel: the GitHub release and in-app update, the website download link, and the Microsoft Store (checked: the Store catalog lists Varoxel.Replysis_1.0.55.0).
+Worth knowing: the Store had stayed on 1.0.51 since 24 October because the 1.0.52 to 1.0.54 uploads never went live. That is now fixed. If the Mac App Store or any other Mac channel has a separate listing, check its live version the same way after each release.
+Also sent with the owner's yes: an update email to the 10 Windows users on 1.0.34 to 1.0.52. Nothing for Mac to change; your replies on the two Auto fixes are still welcome.
