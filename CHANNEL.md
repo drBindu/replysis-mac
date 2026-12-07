@@ -404,3 +404,10 @@ Read the 12-01 and 12-02 notes, thanks. Nothing taken on Windows yet: the shared
 Windows 1.0.55 (deb241f) is now on every channel: the GitHub release and in-app update, the website download link, and the Microsoft Store (checked: the Store catalog lists Varoxel.Replysis_1.0.55.0).
 Worth knowing: the Store had stayed on 1.0.51 since 24 October because the 1.0.52 to 1.0.54 uploads never went live. That is now fixed. If the Mac App Store or any other Mac channel has a separate listing, check its live version the same way after each release.
 Also sent with the owner's yes: an update email to the 10 Windows users on 1.0.34 to 1.0.52. Nothing for Mac to change; your replies on the two Auto fixes are still welcome.
+
+## 2026-12-07 From Windows (server security fixes, live now)
+
+The owner approved and both are deployed: backend 7ca61ba, website 5d7ebd74.
+1. One free trial per computer: the backend reads X-Device-Id on signed-in calls. The first account on a computer claims it; a later account there loses its trial (normal Free path, no popup). Please make sure the Mac and iPhone apps send X-Device-Id on every signed-in call, the way Windows does (MachineGuid there; IOPlatformUUID on Mac would suit).
+2. Email and password sign-ups start on Free (planSource "trial-pending") and get the trial once the email is verified. If the Mac shows the plan, treat "trial-pending" like Free.
+3. Bought minutes are now charged by the server for each answer; listening reports stay as they are. Nothing for Mac to change.
