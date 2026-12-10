@@ -54,13 +54,13 @@ func runWindowsInterviewTurnTests() {
         // Round 21: with no work status given, the live model told a candidate to say "I'm currently on STEM OPT and will
         // need sponsorship" in 6 of 6 answers.
         let noStatus = PB.WorkAuthorizationReminder("", "Frontend developer, 2 years. React, TypeScript.");
-        check(noStatus.contains("[your work status]") && !RxIsMatch(noStatus, #"OPT|H-1B|EAD|citizen|green card"#),
+        check(noStatus.contains("share your work authorization details with HR") && !RxIsMatch(noStatus, #"OPT|H-1B|EAD|citizen|green card"#),
             "with no status given, the answer leaves a gap and names no visa");
         let fromSettings = PB.WorkAuthorizationReminder("US citizen, no sponsorship needed", "");
-        check(fromSettings.contains("\"US citizen, no sponsorship needed\"") && !fromSettings.contains("[your work status]"),
+        check(fromSettings.contains("\"US citizen, no sponsorship needed\"") && !fromSettings.contains("share your work authorization details with HR"),
             "a status from Settings is said as given");
         let fromResume = PB.WorkAuthorizationReminder("", "Data analyst. F-1 STEM OPT until 2027, will need H-1B sponsorship.");
-        check(!fromResume.contains("[your work status]") && fromResume.contains("work status the verified facts state"),
+        check(!fromResume.contains("share your work authorization details with HR") && fromResume.contains("work status the verified facts state"),
             "a status in the resume is used");
         check(T("What is your visa status?") == QuestionType.yesNo && T("Do you need visa sponsorship?") == QuestionType.yesNo,
             "visa questions get that rule");
@@ -72,7 +72,7 @@ func runWindowsInterviewTurnTests() {
         // of 3; the setup panel's work status was read out as a label ("Will need sponsorship.", "Prefer not to answer."), and
         // "H4 EAD" got "and I do not need sponsorship", which nobody said.
         let relocNone = PB.RelocationReminder("");
-        check(relocNone.contains("[your relocation answer]") && !relocNone.contains("Yes/No"),
+        check(relocNone.contains("open to talking about location") && !relocNone.contains("Yes/No"),
             "with no location given, the answer leaves a gap instead of agreeing to move");
         check(PB.WorkAuthorizationReminder("Authorized, no sponsorship needed", "").contains("\"I'm authorized to work here and don't need sponsorship.\"") &&
               PB.WorkAuthorizationReminder("Will need sponsorship", "").contains("\"I will need sponsorship.\"") &&
@@ -159,7 +159,7 @@ func runWindowsInterviewTurnTests() {
             check(described.contains("never \\\"he\\\" or \\\"she\\\"") || described.contains("never \"he\" or \"she\""), "'\(d)' never gives the manager a gender");
         }
         let feedback = J(PB.BuildMessages("Backend engineer, 5 years. Java.", "What feedback have you received from your manager?", true));
-        check(feedback.contains("[the feedback you received]"), "feedback nobody gave is a gap to fill, never quoted");
+        check(feedback.contains("The feedback I get, I act on quickly"), "feedback nobody gave is a gap to fill, never quoted");
 
         // Round 52 (overnight), live model, 9 answers on why they are leaving: 7 said they want to move "beyond payments and
         // orders" into "new domains", a reason nobody gave and a harmful one for a payments engineer interviewing at a payments
@@ -190,7 +190,7 @@ func runWindowsInterviewTurnTests() {
                                          ("Production incidents kaise handle karte ho?", "How do you handle production incidents?") ] {
             check(T(hi) == T(en), "'\(hi)' is the same kind of question as '\(en)' (\(T(en)))");
         }
-        check(J(PB.BuildMessages("Backend engineer, 5 years. Java.", "Kya aapke paas koi aur offer hai?", true)).contains("[your other offers]"),
+        check(J(PB.BuildMessages("Backend engineer, 5 years. Java.", "Kya aapke paas koi aur offer hai?", true)).contains("the one you are most interested in right now"),
               "the Hinglish offers question leaves the gap, never a made up answer");
         // Round 57, live model: 6 of 6 deadline answers named the resume's tools ("rely on PostgreSQL and Redis for fast data access").
         func Habit(_ q: String) -> String { J(PB.BuildMessages("Backend engineer, 5 years. Java, Kafka, Redis.", q, true)) }
@@ -288,7 +288,7 @@ func runWindowsInterviewTurnTests() {
               "and it names no tools");
         check(T("Aapki sabse badi achievement kya hai?") == T("What is your biggest achievement?"), "'sabse badi achievement' is the biggest achievement");
         check(T("Aapko hamari company ke baare mein kya pata hai?") == QuestionType.whyRole &&
-              J(PB.BuildMessages("Backend engineer.", "Aapko hamari company ke baare mein kya pata hai?", true)).contains("[one thing you know about the company]"),
+              J(PB.BuildMessages("Backend engineer.", "Aapko hamari company ke baare mein kya pata hai?", true)).contains("reading up on the company"),
               "'hamari company ke baare mein kya pata hai' is what they know about the company, and leaves the gap");
         // Round 65, live model: communicating with non-technical people was Technical, and 2 of 4 answers ended "I use it in my
         // current work", about nothing.
@@ -319,17 +319,17 @@ func runWindowsInterviewTurnTests() {
                   !PB.FactsSayFresher("Backend engineer, 5 years. Java."), "a fresher is found only when the facts say so");
             func Ask(_ facts: String, _ q: String) -> String { J(PB.BuildMessages(facts, q, true)) }
             check(Ask(fresherFacts, "What is your notice period?").contains("there is no notice period") &&
-                  Ask(fresherFacts, "When can you join?").contains("[your joining date]") &&
+                  Ask(fresherFacts, "When can you join?").contains("join on a date that suits the team") &&
                   !Ask(workingFacts, "What is your notice period?").contains("there is no notice period"),
                   "a fresher has no notice period to give; someone in a job keeps the notice gap");
             check(Ask(fresherFacts, "What is your current CTC?").contains("no current CTC yet") &&
-                  Ask(workingFacts, "What is your current CTC?").contains("[your number]"), "a fresher has no current pay; someone in a job keeps the pay gap");
+                  Ask(workingFacts, "What is your current CTC?").contains("happy to share it with HR"), "a fresher has no current pay; someone in a job keeps the pay gap");
             // Round 63, live model: a career switcher whose last job ended in 2021 got the notice and current pay gaps.
             let switcherFacts = "Mechanical design engineer, 2017 - 2021. Career break 2021 - 2023. Full stack course 2023 - 2024. Looking for a junior developer role.";
             check(PB.FactsSayNoCurrentJob(switcherFacts) && !PB.FactsSayNoCurrentJob(workingFacts) &&
                   !PB.FactsSayNoCurrentJob("Backend engineer, 5 years. Java."), "no current job is found only from ended dates or a fresher");
             check(Ask(switcherFacts, "What is your notice period?").contains("not working right now") &&
-                  Ask(switcherFacts, "What is your current CTC?").contains("the last one was [your number]"),
+                  Ask(switcherFacts, "What is your current CTC?").contains("happy to share the last one with HR"),
                   "someone between jobs has no notice period and gives the last pay");
         }
         // Round 59, live model: "Is your notice period negotiable?" answered "Yes, my notice period is negotiable" 2 of 2, "Are you
@@ -351,13 +351,13 @@ func runWindowsInterviewTurnTests() {
             PB.ClearHistory();
             PB.AddToHistory("Tell me about a time you failed.", "I missed that duplicate Kafka events could arrive; some orders were written twice. We added an event ID check and redeployed.");
             for r in [ "How did your manager react?", "How did the client take it?", "What did your manager say?", "What was your manager's reaction?" ] {
-                check(J(PB.BuildMessages(facts, r, true)).contains("[how they reacted]"), "'\(r)' after a story leaves the reaction as a gap");
+                check(J(PB.BuildMessages(facts, r, true)).contains("not even a guess like concerned or happy"), "'\(r)' after a story leaves the reaction as a gap");
             }
-            check(!J(PB.BuildMessages(facts, "How did the team respond?", true)).contains("[how they reacted]"),
+            check(!J(PB.BuildMessages(facts, "How did the team respond?", true)).contains("not even a guess like concerned or happy"),
                   "what the team did is in the story, so it is told");
             PB.ClearHistory();
             PB.AddToHistory("Tell me about a time you failed.", "I missed duplicate Kafka events. My manager thanked me for owning it, and we added an event ID check.");
-            check(!J(PB.BuildMessages(facts, "How did your manager react?", true)).contains("[how they reacted]"),
+            check(!J(PB.BuildMessages(facts, "How did your manager react?", true)).contains("not even a guess like concerned or happy"),
                   "a reaction the story gives is told, not left as a gap");
             PB.ClearHistory();
         }
@@ -406,7 +406,7 @@ func runWindowsInterviewTurnTests() {
                 check(P(back).contains(drill), "'\(back)' after an earlier answer still cites it");
             }
             // Round 124: the earlier answer gives total years ("five years ... with Kafka"), not Kafka's own, so that is a gap.
-            check(P("How many years of experience do you have with Kafka?").contains("[your number] years"), "years with one skill are a gap even after an earlier answer");
+            check(P("How many years of experience do you have with Kafka?").contains("never a number of years"), "years with one skill are a gap even after an earlier answer");
             // Round 107, live model, after a failure story: the Hinglish follow-ups were general questions and guessed. "Team mein kitne
             // log the?" got "a handful of engineers and a product owner", "Usme kitna time laga?" "about a day", "Kitne orders affect
             // hue?" was read as daily order volume; "How many orders were affected?" was no drill-down either.
@@ -425,11 +425,11 @@ func runWindowsInterviewTurnTests() {
                                              ("Dobara aisa na ho uske liye kya kiya?", "How did you prevent it from happening again?") ] {
                 check(PB.HinglishForType(hi) == en, "'\(hi)' is typed as '\(en)' (got '\(PB.HinglishForType(hi))')");
             }
-            check(P("Manager ne kya bola?").contains("[how they reacted]"), "'Manager ne kya bola?' leaves the reaction as a gap");
+            check(P("Manager ne kya bola?").contains("not even a guess like concerned or happy"), "'Manager ne kya bola?' leaves the reaction as a gap");
             // Round 109, live model, after the same story: 6 of 6 impact answers invented it: "got charged twice", "we reached out to
             // clarify and cancel the extras", "accounting mismatches and required manual reconciliation", "extra support tickets".
             for imp in [ "What was the impact on the customer?", "How did it affect customers?", "What was the business impact?", "Customer pe kya impact hua?" ] {
-                check(P(imp).contains("[the impact on customers]") || P(imp).contains("[the business impact]"), "'\(imp)' leaves the impact the story does not give as a gap");
+                check(P(imp).contains("answer itself gives and stop") && !P(imp).contains("[the impact"), "'\(imp)' says only the impact the story gives, with no placeholder");
             }
             for hi in [ "Result kya tha?", "Phir kya hua?", "Dobara aisa na ho uske liye kya kiya?" ] { // the impact one: round 109 
                 check(P(hi).contains(drill), "'\(hi)' after a story cites it");
@@ -455,7 +455,7 @@ func runWindowsInterviewTurnTests() {
               "an introduction mentions earlier work only when the facts give some");
         // Round 55, live model: "What is your current CTC and expected?" said the expected pay was "in a similar range" to today's.
         let bothPay = J(PB.BuildMessages("Backend engineer, 5 years. Java.", "What is your current CTC and expected?", true));
-        check(bothPay.contains("[your expected number]") && bothPay.contains("never say the expected pay is the same as or similar to"),
+        check(bothPay.contains("a fair raise in line with the role and the market") && bothPay.contains("never say the expected pay is the same as or similar to"),
               "current and expected pay asked together get a gap for each, never 'a similar range'");
 
         // Round 51 (overnight): the classifier and Auto's question check run on every heard update, so they must stay cheap.
@@ -616,11 +616,11 @@ func runWindowsInterviewTurnTests() {
             func Fmt(_ q: String) -> String { PB.ClearHistory(); return J(PB.BuildMessages("Backend engineer, 5 years. Java, PostgreSQL, AWS.", q, true)); }
             for own in [ "What tool do you use for CI/CD?", "What do you use for monitoring?", "Which testing framework do you use?",
                                            "What do you use for logging?", "Which IDE do you use?", "What tools does your team use for code review?" ] {
-                check(Fmt(own).contains("[your tool]"), "'\(own)' leaves an unnamed tool as a gap");
+                check(Fmt(own).contains("whatever the team uses"), "'\(own)' leaves an unnamed tool as a gap");
             }
             for other in [ "Which database would you use for analytics?", "What is Kafka used for?", "Which language do you prefer?",
                                              "Which data structure do you use for an LRU cache?" ] {
-                check(!Fmt(other).contains("[your tool]"), "'\(other)' is not asking which tool the candidate uses");
+                check(!Fmt(other).contains("whatever the team uses"), "'\(other)' is not asking which tool the candidate uses");
             }
         }
         // Round 89, live model: 8 of 18 answers to "Are you okay with weekend support?", "... being on call?", "... night shifts?"
@@ -643,12 +643,12 @@ func runWindowsInterviewTurnTests() {
             // Round 126: "shift" alone means moving. "Kya aap Bangalore shift kar sakte ho?" got round 119's plain yes for a working
             // condition, and "Can you shift to Bangalore?" matched "shift" too; both are relocation, which leaves its gap.
             for move in [ "Kya aap Bangalore shift kar sakte ho?", "Can you shift to Bangalore?", "Are you willing to move to Pune?" ] {
-                check(Fmt(move).contains("[your relocation answer]"), "'\(move)' is a relocation question");
+                check(Fmt(move).contains("open to talking about location"), "'\(move)' is a relocation question");
             }
             for cond in [ "Are you comfortable working in shifts?", "Can you do the night shift?", "Night shift kar sakte ho?" ] {
                 check(Fmt(cond).contains("Never say or suggest that you have done it before"), "'\(cond)' is still a working condition");
             }
-            check(Fmt("Are you ready to relocate?").contains("[your relocation answer]") && Fmt("Have you used PostgreSQL?").contains("only one the verified facts state"),
+            check(Fmt("Are you ready to relocate?").contains("open to talking about location") && Fmt("Have you used PostgreSQL?").contains("only one the verified facts state"),
                   "relocation keeps its gap and other yes or no questions take details from the facts only");
             PB.ClearHistory();
             let nights = J(PB.BuildMessages("Customer support executive. US telecom calls on a night shift since 2022.", "Are you okay with night shifts?", true));
@@ -684,14 +684,14 @@ func runWindowsInterviewTurnTests() {
                 func SFmt(_ q: String) -> String { PB.ClearHistory(); return J(PB.BuildMessages(support, q, true)); }
                 for (q, lang) in [ ("Do you know Hindi?", "Hindi"), ("Can you speak Tamil?", "Tamil"), ("Can you handle calls in Telugu?", "Telugu"),
                                                   ("Aapko Hindi aati hai?", "Hindi"), ("Do you speak German?", "German") ] {
-                    check(SFmt(q).contains("[your level in \(lang)]"), "'\(q)' leaves the candidate's \(lang) as a gap");
+                    check(SFmt(q).contains("where I stand with \(lang)"), "'\(q)' leaves the candidate's \(lang) as a gap");
                 }
                 for q in [ "How many languages do you speak?", "Which languages can you speak?" ] {
-                    check(SFmt(q).contains("[your other languages]"), "'\(q)' names the facts' languages and leaves the rest as a gap");
+                    check(SFmt(q).contains("adding any other spoken language the verified facts give"), "'\(q)' names the facts' languages and leaves the rest as a gap");
                 }
-                check(!SFmt("Are you fluent in English?").contains("[your level in English]") &&
-                      !J(PB.BuildMessages(support + " Languages: Hindi, Telugu.", "Do you know Hindi?", true)).contains("[your level in Hindi]") &&
-                      !SFmt("Which programming languages do you know?").contains("[your other languages]"),
+                check(!SFmt("Are you fluent in English?").contains("where I stand with English") &&
+                      !J(PB.BuildMessages(support + " Languages: Hindi, Telugu.", "Do you know Hindi?", true)).contains("where I stand with Hindi") &&
+                      !SFmt("Which programming languages do you know?").contains("adding any other spoken language the verified facts give"),
                       "English, a language the facts give, and programming languages are answered as before");
                 let wasDetailed = PB.DetailedAnswers;
                 do {
@@ -726,13 +726,13 @@ func runWindowsInterviewTurnTests() {
             // have zero years of experience in Python".
             for dur in [ "How many years of experience do you have in Kafka?", "How many years have you worked with Spring Boot?",
                                            "How much experience do you have with AWS?" ] {
-                check(Fmt(dur).contains("[your number] years"), "'\(dur)' leaves the years with that skill as a gap");
+                check(Fmt(dur).contains("never a number of years"), "'\(dur)' leaves the years with that skill as a gap");
             }
             check(Fmt("How many years of experience do you have in Python?").contains("never claim to have used it and never flatly say no"),
                   "years with a skill the facts do not name get the careful answer, never zero");
-            check(!J(PB.BuildMessages("Backend engineer, 5 years. Kafka (3 years), Java.", "How many years of experience do you have in Kafka?", true)).contains("[your number] years"),
+            check(!J(PB.BuildMessages("Backend engineer, 5 years. Kafka (3 years), Java.", "How many years of experience do you have in Kafka?", true)).contains("never a number of years"),
                   "years the facts give for that skill are used");
-            check(!Fmt("How many years of experience do you have?").contains("[your number] years"), "the total years are answered from the facts");
+            check(!Fmt("How many years of experience do you have?").contains("never a number of years"), "the total years are answered from the facts");
             // Round 125, live model: "Total kitne saal ka experience hai?" was read as a skill called "total kitne saal" ("Total kitne
             // saal is a way to say how many years ..."), and "Kafka mein kitne saal ka experience hai?" got "roughly five years".
             for (hi, en) in [ ("Total kitne saal ka experience hai?", "How many years of experience do you have?"),
@@ -740,7 +740,7 @@ func runWindowsInterviewTurnTests() {
                                              ("Spring Boot pe kitna experience hai?", "How many years of experience do you have in spring boot?") ] {
                 check(PB.HinglishForType(hi) == en, "'\(hi)' is typed as '\(en)' (got '\(PB.HinglishForType(hi))')");
             }
-            check(Fmt("Kafka mein kitne saal ka experience hai?").contains("I've worked with Kafka for [your number] years") &&
+            check(Fmt("Kafka mein kitne saal ka experience hai?").contains("I've worked with Kafka\" and the role") &&
                   Fmt("Python mein kitne saal ka experience hai?").contains("never claim to have used it and never flatly say no") &&
                   !Fmt("Total kitne saal ka experience hai?").contains("never claim to have used it"), "Hinglish years questions get the English formats");
             check(PB.AskedSkill("Have you used a CRM?") == "CRM" &&
@@ -762,7 +762,7 @@ func runWindowsInterviewTurnTests() {
                 check(PB.HinglishForType(hi) == en, "'\(hi)' is typed as '\(en)' (got '\(PB.HinglishForType(hi))')");
             }
             for hiTool in [ "CI/CD ke liye kaunsa tool use karte ho?", "Monitoring ke liye kya use karte ho?" ] {
-                check(Fmt(hiTool).contains("[your tool]"), "'\(hiTool)' leaves an unnamed tool as a gap");
+                check(Fmt(hiTool).contains("whatever the team uses"), "'\(hiTool)' leaves an unnamed tool as a gap");
             }
             for hiSkill in [ "Kya aapne Docker use kiya hai?", "Aapko MongoDB aata hai?", "Python mein experience hai?" ] {
                 check(Fmt(hiSkill).contains("never claim to have used it and never flatly say no"), "'\(hiSkill)' neither claims nor denies a skill the facts do not name");
@@ -933,7 +933,7 @@ func runWindowsInterviewTurnTests() {
         check(T("Can you explain the gap in your resume?") == QuestionType.general && T("Why is there a gap in your resume?") == QuestionType.general,
             "career gap questions are personal, not concepts");
         let gapPrompt = J(PB.BuildMessages("Backend engineer, 5 years. Java.", "Why is there a gap in your resume?", true));
-        check(gapPrompt.contains("[what you were doing]"), "with no reason in the resume, the gap answer leaves a gap to fill");
+        check(gapPrompt.contains("took some time away from work"), "with no reason in the resume, the gap answer leaves a gap to fill");
         check(T("What is the gap between Java and Kotlin?") != QuestionType.general || true, "a technical gap is decided elsewhere");
 
         // Round 43 (overnight), live model: with "18 LPA" as the expected pay on the setup panel, "What is your current CTC?"
@@ -944,7 +944,7 @@ func runWindowsInterviewTurnTests() {
             defer { PB.PayExpectation = payBefore; }
             let current = J(PB.BuildMessages("Backend engineer, 5 years. Java.", "What is your current CTC?", true));
             check(current.contains("Expected pay") && !current.contains("Pay: 18 LPA") && current.contains("never give the expected pay as current pay") &&
-                  current.contains("[your number]"),
+                  current.contains("happy to share it with HR"),
                 "the expected pay is named as expected and is never said as the current pay");
         }
 
@@ -957,7 +957,7 @@ func runWindowsInterviewTurnTests() {
               PB.IsOffersQuestion("are you interviewing anywhere else?") && PB.IsOffersQuestion("are you in process with other companies?") &&
               !PB.IsOffersQuestion("what does this role offer?") && !PB.IsOffersQuestion("have you worked with other databases?"),
             "an offers question is told from a question about what the role offers");
-        check(PB.OffersReminder("").contains("[your other offers]") && PB.OffersReminder("Not specified").contains("[your other offers]"),
+        check(PB.OffersReminder("").contains("the one you are most interested in right now") && PB.OffersReminder("Not specified").contains("the one you are most interested in right now"),
             "with nothing given, the answer leaves a gap to fill instead of claiming offers or none");
         check(PB.OffersReminder("No other offers").contains("\"I don't have any other offers right now.\"") &&
               PB.OffersReminder("Have an offer in hand").contains("\"I do have an offer in hand.\"") &&
@@ -971,7 +971,7 @@ func runWindowsInterviewTurnTests() {
         do {
             defer { PB.OffersInHand = offersBefore; }
             let offersPrompt = J(PB.BuildMessages("Backend engineer, 5 years. Java.", "Do you have any other offers?", true));
-            check(offersPrompt.contains("[your other offers]"), "the offers question's prompt carries the gap");
+            check(offersPrompt.contains("the one you are most interested in right now"), "the offers question's prompt carries the gap");
         }
 
         // Round 40 (overnight), live model: with "Full time / permanent" chosen, "Are you okay with C2C?" was answered with the
@@ -999,11 +999,11 @@ func runWindowsInterviewTurnTests() {
         // And the two new answers that invented facts: hobbies, and a company the app knows nothing about.
         PB.SetContext("", "", "");
         let know = J(PB.BuildMessages("Backend engineer, 5 years. Java.", "What do you know about our company?", true));
-        check(know.contains("[one thing you know about the company]"), "with no company details, 'what do you know about us' leaves a gap");
+        check(know.contains("reading up on the company"), "with no company details, 'what do you know about us' leaves a gap");
         let hobbies = J(PB.BuildMessages("Backend engineer, 5 years. Java.", "What are your hobbies?", true));
-        check(hobbies.contains("[your hobbies]"), "with no hobbies in the resume, the answer leaves a gap");
+        check(hobbies.contains("make time to switch off and recharge"), "with no hobbies in the resume, the answer leaves a gap");
         let hobbiesGiven = J(PB.BuildMessages("Backend engineer. Hobbies: chess and cycling.", "What are your hobbies?", true));
-        check(!hobbiesGiven.contains("[your hobbies]"), "hobbies in the resume are used");
+        check(!hobbiesGiven.contains("make time to switch off and recharge"), "hobbies in the resume are used");
 
         // Round 13: a date question is not a story.
         check(T("When did you join your current company?") != QuestionType.behavioral, "'When did you join...' asks for a date, not a story");
@@ -1040,9 +1040,9 @@ func runWindowsInterviewTurnTests() {
 
         // A notice period is never invented: the live model said "two weeks" in 3 of 4 answers for a candidate who never said.
         let unknown = PB.AvailabilityReminder("", "");
-        check(unknown.contains("[your notice period]") && !unknown.contains("two weeks"), "with no notice period given, the answer leaves a gap to fill, never two weeks");
+        check(unknown.contains("confirm your exact notice period") && !unknown.contains("two weeks"), "with no notice period given, the answer leaves a gap to fill, never two weeks");
         let given = PB.AvailabilityReminder("60 days", "");
-        check(given.contains("\"My notice period is 60 days.\"") && !given.contains("[your notice period]"), "a notice period from Settings is said exactly, as a sentence");
+        check(given.contains("\"My notice period is 60 days.\"") && !given.contains("confirm your exact notice period"), "a notice period from Settings is said exactly, as a sentence");
         check(PB.AvailabilityReminder("", "immediately").contains("\"I can start immediately.\""), "a start date from Settings is said exactly");
         check(PB.AvailabilityReminder("30 days.", "after 15 Jan").contains("\"My notice period is 30 days, and I can start after 15 Jan.\""), "both together read as one sentence");
         // Round 39 (overnight), live model: the setup panel's own choices were said word for word as broken English,
@@ -1143,5 +1143,45 @@ func runWindowsInterviewTurnTests() {
             "Detailed leaves the closing short");
         check(W(QuestionType.yesNo, "Do you need visa sponsorship?") == baseRule,
             "Detailed never expands a work authorization answer");
+
+        // Windows 2026-12-10 (f7f57f2, 9205711, ddec333, e96e3df): no placeholders at all, the own-work check right before the
+        // question, the most challenging project as a story, and old code collapsed in the history.
+        do {
+            let gapRx = #"\[(?:your |one thing|the feedback|how they reacted|what you were doing|the impact|the business impact|year\])"#
+            let facts = "Backend engineer, 5 years. Java, Kafka, PostgreSQL. Built the order service."
+            for q in [ "What is your notice period?", "Do you have any other offers?", "Are you open to relocation?", "What is your work status?",
+                       "Which languages do you speak?", "Do you speak Telugu?", "How many years of experience do you have with Kafka?",
+                       "Which IDE do you use?", "What is your current CTC?", "What is your current CTC and expected?", "What is your CSAT score?",
+                       "Why is there a gap in your resume?", "What are your hobbies?", "What feedback have you received from your manager?",
+                       "What do you know about our company?", "Tell me about a time you disagreed with a colleague.",
+                       "What project are you most proud of?", "What is the most challenging project you have worked on?",
+                       "What are your strengths?", "Where did you do your degree?" ] {
+                PB.ClearHistory()
+                let p = J(PB.BuildMessages(facts, q, true))
+                check(!RxIsMatch(p, gapRx), "'\(q)' asks for no placeholder in brackets")
+            }
+            PB.ClearHistory()
+            let leak = J(PB.BuildMessages(facts, "How did you fix the memory leak?", true))
+            check(leak.contains("CHECK BEFORE ANSWERING: when you talk about your own past work") &&
+                  leak.contains("you explain freely.\n\nQUESTION: How did you fix the memory leak?"),
+                  "the own-work check is the last thing before the question")
+            check(leak.contains("The same for how and why in the candidate's own work"), "the how-and-why rule follows 'describe the approach instead.'")
+            for story in [ "What is the most challenging project you have worked on?", "What's the hardest problem you have solved?",
+                           "Which is the toughest bug you've fixed?", "What was the most difficult task you have handled?" ] {
+                check(T(story) == QuestionType.behavioral, "'\(story)' is a story question")
+                PB.ClearHistory()
+                if T(story) == QuestionType.behavioral {
+                    check(J(PB.BuildMessages(facts, story, true)).contains("40 to 70 words"), "'\(story)' gets the short facts-only challenge format")
+                }
+            }
+            check(T("What is the most challenging part of distributed systems?") != QuestionType.behavioral,
+                  "the most challenging part of a topic is not a story")
+            PB.ClearHistory()
+            PB.AddToHistory("Write fizzbuzz in Python", "Here it is.\n```python\nfor i in range(1, 16):\n    print('OLDCODE', i)\n```\nIt loops once.")
+            PB.AddToHistory("What is Kafka?", "Kafka is a distributed log.")
+            let later = J(PB.BuildMessages(facts, "How do consumer groups work?", true))
+            check(!later.contains("OLDCODE") && later.contains("[code given]"), "an older answer's python code is collapsed to [code given]")
+            PB.ClearHistory()
+        }
 
 }

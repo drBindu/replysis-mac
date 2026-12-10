@@ -107,6 +107,18 @@ class PromptBuilder {
     ///
     /// Screen answers are told NOT to use fences — rule 5 sends code straight under these
     /// headers — so collapsing fences alone misses the biggest blocks the app produces.
+    /// Windows 2026-12-10 (PromptBuilder.OwnWorkCheck, text copied exactly): the last thing the model reads before the
+    /// question. On the live model the rules higher up alone still let a resume line that says only what was done grow a
+    /// cause, a reason and a result; with this line the memory leak fix and the mentoring answers stayed inside the facts,
+    /// and knowledge questions were answered as fully as before, which is what the last sentence is for.
+    static let ownWorkCheck =
+        "CHECK BEFORE ANSWERING: when you talk about your own past work, every step, person, reason, cause, finding, " +
+        "difficulty and result must be written in the facts above, so the answer is as long as those facts and no longer. " +
+        "Where the facts do not give the reason for your view, your view is the reason: say you thought your way was the " +
+        "better one, never why. Where they do not say what was hard, the size of the work in the facts shows it: name no " +
+        "obstacle, risk, rollback, downtime or trade-off. Tie it to a project only if the facts do. No \"dramatically\", " +
+        "no \"smoothly\", no \"without major incidents\". General knowledge, such as how a tool works, you explain freely.\n\n"
+
     static let codeSectionTitles: Set<String> = ["SOLUTION", "QUERY", "FIX", "CODE"]
 
     static func collapseCodeBlocks(_ text: String) -> String {
@@ -749,7 +761,7 @@ class PromptBuilder {
             let said = known.joined(separator: ", and ").capitalizedFirst + "."
             return "1 short sentence spoken by the candidate, built on this: \"\(said)\" Smooth the wording so it sounds natural, but never change, round or add to what it says. Asked whether it can be shortened, negotiated or bought out, answer only from what it says; if it does not say, say you can check that with your current employer. Asked to start sooner than that allows (\"in 30 days\", \"next week\"), never refuse flatly: give it, then say you can check with your current employer whether it can be shortened."
         }
-        return "1 short, natural sentence. The candidate has not said their notice period or start date, so never state one, not even a common one: say \"My notice period is [your notice period]\" and that you are happy to agree a start date."
+        return "1 short, natural sentence. The candidate has not said their notice period or start date, so never state one, not even a common one: say you will confirm your exact notice period and that you are happy to agree a start date. Never write a placeholder in brackets."
     }
 
     /// What the candidate says about other offers (Windows round 41).
@@ -767,7 +779,7 @@ class PromptBuilder {
         if !said.isEmpty {
             return "1 short sentence spoken by the candidate, built on this: \"\(said).\" Smooth the wording so it sounds natural, but never change or add to what it says: never say whether there are other offers when it does not, and never name a company, a number of offers, a salary or a deadline."
         }
-        return "1 short sentence. The candidate has not said whether they have other offers or interviews, so never claim either: start the sentence with \"[your other offers]\" exactly as written, brackets included, with no words before it (not \"I have\"), then say that you are keen on this role."
+        return "1 short sentence. The candidate has not said whether they have other offers or interviews, so never claim either: say that this role is the one you are most interested in right now, and nothing about other offers or interviews. Never write a placeholder in brackets."
     }
 
     // The setup panel's own choices, each as the sentence a person says (Windows round 39).
@@ -817,7 +829,7 @@ class PromptBuilder {
     /// A relocation answer from the candidate's own location preference (Windows rounds 22 and 42).
     static func relocationReminder(_ workLocation: String) -> String {
         if workLocation.trimmedWS.isEmpty {
-            return "1 short sentence. The candidate has not said whether they would relocate, so never say yes or no: start with \"[your relocation answer]\" exactly as written, brackets included, then say you are happy to discuss the details."
+            return "1 short sentence. The candidate has not said whether they would relocate, so never say yes or no: start with saying you are open to talking about location and happy to discuss the details. Never write a placeholder in brackets."
         }
         return "1 short sentence from the candidate's own location preference: \"\(truncate(workLocation.trimmedWS, 60))\". If the place asked about is in it, say yes. If it is not, never say yes: say what you are looking for and that you are open to discussing it for the right role."
     }
@@ -835,7 +847,7 @@ class PromptBuilder {
         if resumeFacts.rxHas(#"\b(?:stem opt|opt|cpt|h-?1b|h-?4|l-?1|f-?1|tn visa|ead|green card|permanent resident|citizen(?:ship)?|work permit|authori[sz]ed to work|sponsorship|visa)\b"#, .caseInsensitive) {
             return "1-2 short, plain sentences. Say only the work status the verified facts state, and whether they need sponsorship only if the facts say so. " + common
         }
-        return "1 short sentence. The candidate has not said their work status, so never name any visa, permit or status and never say whether they need sponsorship: say \"My work authorization is [your work status]\" and that you can share the details with HR. " + common
+        return "1 short sentence. The candidate has not said their work status, so never name any visa, permit or status and never say whether they need sponsorship: say you can share your work authorization details with HR, and nothing more about it. Never write a placeholder in brackets. " + common
     }
 
     private static func workStatusSentence(_ choice: String) -> String {
@@ -866,6 +878,11 @@ class PromptBuilder {
         #"hire|hiring|candidate|client|customer|deal|sale|account|case|negotiation|escalation|stakeholder|student|patient)|"# +
         #"conflict|disagreement|failure|mistake|setback)\b|\bdescribe a time\b|"# +
         #"\b(?:tell me about|describe|talk about|share) the (?:most |biggest |hardest |toughest )(?:\w+ )?(?:bug|problem|project|challenge|decision|mistake|issue)\b|"# +
+        // Windows 2026-12-10, live model: "What is the most challenging project you have worked on?" was technical, whose
+        // format asks for "one example or trade-off", and every run invented one.
+        #"\b(?:what|which)(?: is| was|'s|\u2019s| has been| would be) (?:the |your )?(?:most |biggest |hardest |toughest )(?:\w+ )?"# +
+        #"(?:bug|problem|project|challenge|issue|task|work)s? (?:that )?(?:you|u|you've|you\u2019ve|you have) "# +
+        #"(?:\w+ ){0,2}(?:worked on|faced|solved|fixed|handled|done|built|tackled|dealt with|had)\b|"# +
         #"\bgive (?:me |us )?an example (?:of|when|where)\b|"# +
         #"\b(?:greatest|biggest|proudest|best) (?:achievement|accomplishment)\b|\bwhat are (?:you|u) (?:most )?proud of\b|"# +
         #"\b(?:most difficult|hardest|toughest|biggest|most important) (?:decision|call|choice) (?:you|u) (?:have |'ve |ever )*(?:made|had to make|took|taken)\b|"# +
@@ -1240,13 +1257,13 @@ class PromptBuilder {
     static func spokenLanguageGap(_ english: String, facts: String) -> String {
         let e = english
         if e.rxHas(#"\b(?:which|what|how many) (?:other )?languages (?:do|can|could) (?:you|u) (?:speak|converse|communicate)\b|\blanguages (?:do|can) (?:you|u) speak\b|\b(?:mother tongue|native language|spoken languages|languages known)\b"#) {
-            return "1 short sentence in English: \"I speak English and [your other languages].\", naming any other spoken language the verified facts give before the brackets. The candidate fills in the brackets; never name another language yourself."
+            return "1 short sentence in English: \"I speak English\", adding any other spoken language the verified facts give. Never name another language yourself. Never write a placeholder in brackets."
         }
         guard let m = e.rxMatch(spokenLanguage),
               e.rxHas(#"\b(?:know|speak|fluent|comfortable|handle (?:calls|customers|chats?|clients)|take calls|read|write|converse|communicate|proficien\w*|bol)\b"#) else { return "" }
         let lang = m.g("lang").capitalizedFirst
         if facts.rxHas(#"\b"# + NSRegularExpression.escapedPattern(for: lang) + #"\b"#, .caseInsensitive) { return "" }
-        return "Whether and how well the candidate speaks \(lang) is not in the verified facts. Reply with exactly this one sentence and nothing before or after it, in English: \"My \(lang) is [your level in \(lang)].\" The candidate fills in the brackets and says the rest; never add a level, a yes, a no or anything about calls."
+        return "Whether and how well the candidate speaks \(lang) is not in the verified facts. Reply with exactly this one sentence and nothing before or after it, in English: \"Let me tell you honestly where I stand with \(lang).\" The candidate says the rest; never add a level, a yes, a no or anything about calls. Never write a placeholder in brackets."
     }
 
     private static func skillIsUnnamed(_ skill: String, _ facts: String) -> Bool {
@@ -1837,13 +1854,13 @@ class PromptBuilder {
           range, none of which the candidate had ever said. They would have read
           those out to someone holding their CV.
 
-          Where a real figure belongs and none is known, write it so they can
-          complete it: "we handled about [your number] a day".
+          Where a real figure belongs and none is known, leave it out and say the
+          sentence without a number (owner, 2026-12-10: no placeholders).
 
           Skip MORE TO SAY entirely for greetings, small talk, yes/no logistics,
           interviewer explanations, candidate questions, closing turns, and anything
           already answered in one sentence. There is nothing to add
-          to "My notice period is [your notice period]", and offering some makes it look padded.
+          to "I'll confirm my exact notice period", and offering some makes it look padded.
 
           The bullets are the one place bullets are allowed. The spoken answer
           above them is still flowing sentences, never a list.
@@ -2025,8 +2042,9 @@ class PromptBuilder {
         if hasLockedConflict(for: question) { return rule }
         // Windows round 82: a gap answer stays as short as its format says.
         if rule.rxHas(#"^(?:1|1-2|2-3) short sentences?\b"#) &&
-            rule.rxHas(#"\[(?:your |one thing|the feedback|how they reacted|what you were doing|the impact|the business impact)[^\]]*\]"#) { return rule }
-        if rule.contains("[your level in ") { return rule }   // round 98: one given sentence
+            (rule.rxHas(#"\[(?:your |one thing|the feedback|how they reacted|what you were doing|the impact|the business impact)[^\]]*\]"#) ||
+             rule.contains("Never write a placeholder in brackets.")) { return rule }
+        if rule.contains("where I stand with ") { return rule }   // round 98: one given sentence
         // Windows round 103: the proud and own-practice formats stretch less.
         if rule.contains("never by a product or library name") || rule.contains("why you are proud of it") {
             return rule + " LENGTH: the candidate chose Detailed answers: 90 to 130 words, with more of the how and the why. Add no example, incident, event, number, feature or tool the facts do not give to reach that length."
@@ -2042,7 +2060,7 @@ class PromptBuilder {
         }
         // Windows round 104: a follow-up has nothing true to fill 60 to 90 words with.
         if isDrillDown {
-            return rule + " LENGTH: the candidate chose Detailed answers: 30 to 60 words, the exact fact first, then how it came about, all from your earlier answer and the facts. A figure, duration, size or tool that neither gives is written [your number] or left out, never guessed."
+            return rule + " LENGTH: the candidate chose Detailed answers: 30 to 60 words, the exact fact first, then how it came about, all from your earlier answer and the facts. A figure, duration, size or tool that neither gives is left out, never guessed."
         }
         if qType == .yesNo || qType == .preference || qType == .memoryRecall {
             return rule + " LENGTH: the candidate chose Detailed answers, and this overrides any length above. Answer in 60 to 90 words: the direct answer first, then the specifics behind it. Never invent facts to fill the space."
@@ -2063,12 +2081,11 @@ class PromptBuilder {
 
         // Windows round 58: how someone else reacted is a fact only the candidate has.
         if (isDrillDown || question.rxCount(#"[\p{L}']+"#) <= 8) && !otherPersonsReactionGiven(question, facts: resumeFacts) {
-            return "1-2 short sentences. How they reacted or what they said is a fact only the candidate knows, so never describe or quote it: start with the gap \"[how they reacted]\" written exactly so, brackets and the three words inside unchanged: the candidate fills it in, so never fill it yourself, not even a guess like concerned or happy. Then one line starting with \"I\" or \"We\" on what you did next, taken from your earlier answer, and nothing more about them."
+            return "1-2 short sentences. How they reacted or what they said is a fact only the candidate knows, so never describe or quote it, not even a guess like concerned or happy. Never write a placeholder in brackets. Give one line starting with \"I\" or \"We\" on what you did next, taken from your earlier answer, and nothing about them."
         }
         // Windows round 109: what it did to customers or the business is the candidate's to say.
         if englishLow.rxHas(Self.impactQuestion) && !impactGiven(resumeFacts) {
-            let gap = englishLow.rxHas(#"\b(?:business|revenue|company|sales)\b"#) ? "[the business impact]" : "[the impact on customers]"
-            return "1-2 short sentences. What it did to customers or the business is a fact only the candidate knows. Say what the earlier answer itself gives, then write \"\(gap)\" exactly so, brackets included, for the candidate to fill in. Never describe charges, refunds, complaints, support tickets, revenue, reconciliation or anyone's feelings yourself."
+            return "1-2 short sentences. What it did to customers or the business is a fact only the candidate knows. Say what the earlier answer itself gives and stop. Never write a placeholder in brackets. Never describe charges, refunds, complaints, support tickets, revenue, reconciliation or anyone's feelings yourself."
         }
         // Windows rounds 124 and 125: years with one skill are a gap unless the facts give them.
         let lowerSkill = Self.durationSkill(english)
@@ -2076,7 +2093,7 @@ class PromptBuilder {
             let durationSkill = question.rxMatch(NSRegularExpression.escapedPattern(for: lowerSkill), .caseInsensitive)?.value ?? lowerSkill
             if Self.skillIsUnnamed(durationSkill, resumeFacts) { return Self.unnamedSkillFormat(durationSkill, resumeFacts) }
             if !Self.skillDurationGiven(durationSkill, resumeFacts + "\n" + (history.last?.a ?? "")) {
-                return "1-2 short sentences. How long the candidate has worked with \(durationSkill) is not in the verified facts, and their total years of experience are not the same thing: start with \"I've worked with \(durationSkill) for [your number] years\" written so, brackets included, then one plain line on what you do with it, from the facts only, naming nothing else."
+                return "1-2 short sentences. How long the candidate has worked with \(durationSkill) is not in the verified facts, and their total years of experience are not the same thing: start with \"I've worked with \(durationSkill)\" and the role the facts tie it to, never a number of years, then one plain line on what you do with it, from the facts only, naming nothing else. Never write a placeholder in brackets."
             }
         }
 
@@ -2090,7 +2107,7 @@ class PromptBuilder {
             if !languageRule.isEmpty { return languageRule }
         }
         if (qType == .preference || qType == .general) && englishLow.rxHas(Self.ownToolQuestion) {
-            return "1-2 short sentences. This asks which tool the candidate uses. If the verified facts name the one used for this, give it, then one plain line on how you use it. If they do not, never guess one, not even the usual choice for this stack: write [your tool] exactly so, brackets included, for the candidate to fill in, then one plain line on how you use it day to day, naming no other tool."
+            return "1-2 short sentences. This asks which tool the candidate uses. If the verified facts name the one used for this, give it, then one plain line on how you use it. If they do not, never guess one, not even the usual choice for this stack (Windows live, 2026-12-10: \"Which IDE do you use?\" still named IntelliJ): start with \"I'm comfortable with the usual tools for this and I work in whatever the team uses\", then one plain line on how you work day to day, without naming a tool. Never write a placeholder in brackets."
         }
 
         let q = question.lowercased()
@@ -2122,7 +2139,7 @@ class PromptBuilder {
         case .availability:
             // Windows rounds 60 and 63: no job, no notice period.
             if noticePeriod.trimmedWS.isEmpty && availability.trimmedWS.isEmpty && Self.factsSayNoCurrentJob(resumeFacts) {
-                return "1 short, natural sentence. The candidate is " + (Self.factsSayFresher(resumeFacts) ? "a fresher with no current job" : "not working right now") + ", so there is no notice period: say so, and that you can start on [your joining date], written exactly so. Never state a notice length or a date yourself."
+                return "1 short, natural sentence. The candidate is " + (Self.factsSayFresher(resumeFacts) ? "a fresher with no current job" : "not working right now") + ", so there is no notice period: say so, and that you can join on a date that suits the team. Never state a notice length or a date yourself. Never write a placeholder in brackets."
             }
             return Self.availabilityReminder(noticePeriod: noticePeriod, canStart: availability)
 
@@ -2134,15 +2151,15 @@ class PromptBuilder {
             let currentPay = Self.factsSayFresher(resumeFacts)
                 ? "the candidate is a fresher with no current job, so say plainly there is no current CTC yet; mention an internship stipend only if the facts give its figure, never invent one"
                 : noJob
-                ? "the candidate is not working right now, so say there is no current CTC, and that the last one was [your number]"
-                : "a figure only if the facts or live hints give it as the current pay, otherwise [your number]"
+                ? "the candidate is not working right now, so say there is no current CTC, and that you are happy to share the last one with HR"
+                : "a figure only if the facts or live hints give it as the current pay, otherwise that you are happy to share it with HR"
             if q.rxHas(#"\b(?:current|present|existing|last|previous|fixed|variable|break ?-?up|in[- ]hand|take[- ]home)\b"#) && !q.rxHas(#"\bexpect"#) {
                 return noJob
                     ? "1 short sentence about current pay: " + currentPay + ". Do not talk about flexibility or the new role's package."
-                    : "1 short sentence giving current pay. Use a figure only if the facts or live hints give it as the current pay, and never give the expected pay as current pay; otherwise write [your number]. Do not talk about flexibility or the new role's package."
+                    : "1 short sentence giving current pay. Use a figure only if the facts or live hints give it as the current pay, and never give the expected pay as current pay; otherwise say you are happy to share it with HR. Never write a placeholder in brackets. Do not talk about flexibility or the new role's package."
             }
             if q.rxHas(#"\b(?:current|present|existing|last|previous)\b"#) {
-                return "2 short sentences. First the current pay: " + currentPay + ". Then the expected pay: a figure or range only if the facts or live hints give it as the expected pay, otherwise [your expected number]. Never invent a salary number, and never say the expected pay is the same as or similar to the current pay."
+                return "2 short sentences. First the current pay: " + currentPay + ". Then the expected pay: a figure or range only if the facts or live hints give it as the expected pay, otherwise a fair raise in line with the role and the market. Never write a placeholder in brackets. Never invent a salary number, and never say the expected pay is the same as or similar to the current pay."
             }
             return "2-3 sentences. State a range only when it appears in the resume or live hints. Otherwise express flexibility and ask to consider the role scope and total package. Never invent a salary number."
 
@@ -2176,12 +2193,19 @@ class PromptBuilder {
             }
             return "CODING TASK. Output complete runnable code, not an explanation-only response. Use the language the interviewer requested or the most recently discussed language. A query, or a question about rows in a table, means SQL unless another language is named. If requirements are vague, state one short reasonable assumption and choose a compact interview-relevant example. Start with the code block itself: no opening line before it, never \"Sure\", \"Certainly\" or \"Here's\". Include all required imports and a runnable entry point when appropriate. After the code, always add 2-4 concise spoken sentences on the approach and its time and space complexity. Never refuse, never ask the interviewer to repeat a vague request, and never say you are not a programmer or expert."
 
+        case .behavioral where q.rxHas(#"\b(?:challeng\w*|hardest|toughest|most difficult)\b"#, .caseInsensitive):
+            // Windows 2026-12-10, live model, a resume that says only "migrated 12 services from EC2 to EKS, writing the
+            // Helm charts and the rollout plan": the story format's 90 to 120 words and "then give the outcome" were filled
+            // with an invented colleague, manager and "without any service downtime", 3 of 4 runs. A challenge is shown by
+            // the work itself.
+            return "One short spoken paragraph, 40 to 70 words. Name one piece of work from the verified facts and say what you did on it, in your own words. What made it challenging is only what the facts show about it, such as how much it covered or when it had to work; name no obstacle, risk, colleague, manager, test, environment, downtime or outcome they do not give. No invented durations, counts or results."
+
         case .behavioral where q.rxHas(#"\bproud(?:est)?\b"#):
             // Windows round 86: the proud project has its own format; a saved story still replaces it.
-            return "One short spoken paragraph, 60 to 90 words. Name the piece of work from the verified facts, say in a sentence or two what you did on it, then why you are proud of it: what it made possible for the people who use it, or what it taught you. Name one tool at most, and only if it is the point: never list the stack, which the first live run did in 5 of 5 answers with \"at most two\". No invented features, durations, counts, team sizes, partners, events or results; where a result belongs, write [your number]. Call anyone else \"my colleague\" or \"they\", never \"he\" or \"she\"."
+            return "One short spoken paragraph, 60 to 90 words. Name the piece of work from the verified facts, say in a sentence or two what you did on it, then why you are proud of it: what it made possible for the people who use it, or what it taught you. Name one tool at most, and only if it is the point: never list the stack, which the first live run did in 5 of 5 answers with \"at most two\". No invented features, durations, counts, team sizes, partners, events or results; where a result belongs and the facts give none, say it without a number. Call anyone else \"my colleague\" or \"they\", never \"he\" or \"she\"."
 
         case .behavioral:
-            return "2 SHORT spoken paragraphs, about 30-40 seconds, 90 to 120 words. NOT textbook STAR. Set the scene briefly, spend most of the answer on what YOU did, then give the outcome. Build the example from the roles and work in the verified facts, and keep it general where they are silent: no invented durations, counts, team sizes, deadlines, events or measured results. Never say you led, were leading, managed or headed anything, and never a title such as lead or manager, unless the facts say so. Call anyone else in the story \"my colleague\", \"the student\", \"my manager\", \"the client\" or \"they\", never \"he\" or \"she\", unless the verified facts say who they are. Where a figure belongs, write [your number]. Never invent stats."
+            return "2 SHORT spoken paragraphs, about 30-40 seconds, 90 to 120 words. NOT textbook STAR. Set the scene briefly, spend most of the answer on what YOU did, then give the outcome. Build the example from the roles and work in the verified facts, and keep it general where they are silent: no invented durations, counts, team sizes, deadlines, events or measured results. Never say you led, were leading, managed or headed anything, and never a title such as lead or manager, unless the facts say so. Call anyone else in the story \"my colleague\", \"the student\", \"my manager\", \"the client\" or \"they\", never \"he\" or \"she\", unless the verified facts say who they are. Where the facts give no figure, say it without one. Never invent stats. When a line in the verified facts is the work this asks about, tell that line in your own words and stop: shorter than 90 words is right, and add no colleague, test, environment, plan or outcome it does not name."
 
         case .weakness:
             return Self.weaknessReminder(resumeFacts: resumeFacts)
@@ -2189,10 +2213,10 @@ class PromptBuilder {
         case .whyRole:
             if (q.rxHas(#"\bwhat do (?:you|u) know about\b"#) || englishLow.rxHas(#"\bwhat do (?:you|u) know about\b"#)) &&
                 companyName.trimmedWS.isEmpty && jobDesc.trimmedWS.isEmpty {
-                return "2-3 short sentences. Nothing about this company is known here, so never state anything about it, its products, customers, stack, values or plans. Say \"From what I have read, [one thing you know about the company]\" with that gap written exactly as it is, brackets included: the candidate fills it in. Never fill it yourself, and never guess the company's business from the candidate's own resume. Then one sentence on what draws you to this kind of work, from the verified facts."
+                return "2-3 short sentences. Nothing about this company is known here, so never state anything about it, its products, customers, stack, values or plans. Say you have been reading up on the company and would like to hear more about the team's work. Never write a placeholder in brackets. Never guess the company's business from the candidate's own resume. Then one sentence on what draws you to this kind of work, from the verified facts."
             }
             if q.rxHas(#"strength|why should we hire|what makes you|good fit|why you\b"#) {
-                return "1-2 short spoken paragraphs, about 25-35 seconds. Name two real strengths that show in the verified facts, each with one concrete proof from those facts. Never invent a number, project, or fact about the company: no throughput, scale, traffic or user figures (\"thousands of transactions per second\" was invented, overnight round 3); write [your number] where one belongs."
+                return "1-2 short spoken paragraphs, about 25-35 seconds. Name two real strengths that show in the verified facts, each with one concrete proof from those facts. Never invent a number, project, or fact about the company: no throughput, scale, traffic or user figures (\"thousands of transactions per second\" was invented, overnight round 3); where the facts give no figure, say it without one."
             }
             return "2 short spoken paragraphs, about 30-45 seconds. If TARGET CONTEXT names the company or describes the role, point to one concrete thing from it. If it does not, never invent facts about the company, its products, stack, team or plans: talk about what draws you to this kind of role and what you'd bring, from the verified facts. No generic 'passionate about your mission' fluff."
 
@@ -2234,18 +2258,18 @@ class PromptBuilder {
                 return "One short spoken paragraph, 40 to 70 words, about the person: what they care about and why, drawn from the kind of work in the facts and said in their own words. Name no tools, languages, databases or services, and answer about the person, never about a system's metrics. " + Self.personalMoreToSay
             }
             if g.rxHas(Self.personalMetric, .caseInsensitive) {
-                return "1-2 short sentences. This asks the candidate's own figure: give it only if the facts or live hints state it, otherwise write [your number]. Never say it is above, below or on target, consistent or improving unless the facts say so. Then one plain line on how you work to keep it where it should be."
+                return "1-2 short sentences. This asks the candidate's own figure: give it only if the facts or live hints state it, otherwise say you track it closely and are happy to share the latest figure. Never write a placeholder in brackets. Never say it is above, below or on target, consistent or improving unless the facts say so. Then one plain line on how you work to keep it where it should be."
             }
             if g.rxHas(Self.careerGapQuestion, .caseInsensitive) &&
                 !resumeFacts.rxHas(#"\b(?:gap|career break|sabbatical|time off|break from work|parental leave|maternity|caregiving)\b"#, .caseInsensitive) {
-                return "1-2 short sentences. The reason for the gap is not in the facts, so never give one and never deny the gap: say \"During that time I was [what you were doing]\" with that gap written exactly as it is, brackets included: the candidate fills it in, so never fill it yourself, not even with learning or side projects. Then one plain line that you are ready to get back to this work."
+                return "1-2 short sentences. The reason for the gap is not in the facts, so never give one and never deny the gap: say briefly that you took some time away from work, giving no reason, not even learning or side projects. Never write a placeholder in brackets. Then one plain line that you are ready to get back to this work."
             }
             if g.rxHas(Self.hobbiesQuestion) &&
                 !resumeFacts.rxHas(#"\b(?:hobbies|hobby|interests|activities|volunteer|sports?|music|reading|travel)\b"#, .caseInsensitive) {
-                return "1-2 short sentences. The candidate's hobbies are not in the facts, so never name one: say \"Outside work, I enjoy [your hobbies]\" and, if you like, one plain line on why it helps you switch off."
+                return "1-2 short sentences. The candidate's hobbies are not in the facts, so never name one: say \"Outside work, I make time to switch off and recharge\", naming no activity. Never write a placeholder in brackets."
             }
             if g.rxHas(Self.feedbackReceivedQuestion) {
-                return "1-2 short sentences. The feedback is not in the facts, so never quote any as given: start with \"The feedback I've had is [the feedback you received]\" exactly as written, brackets included, then one line on how you use feedback. Call the manager \"my manager\" or \"they\", never \"he\" or \"she\"."
+                return "1-2 short sentences. The feedback is not in the facts, so never quote any as given: start with \"The feedback I get, I act on quickly. I ask for it after each piece of work and change how I work the next time.\" Reply with exactly those two sentences and nothing more, quoting none: no \"they say\", \"they told me\", praise or criticism (Windows live, 2026-12-10: 3 of 3 added \"my manager says my code is clear\" or similar). Call the manager \"my manager\" or \"they\", never \"he\" or \"she\". Never write a placeholder in brackets."
             }
             if g.rxHas(Self.describeYouQuestion) {
                 return "One short spoken paragraph, 40 to 70 words: two or three qualities with one plain reason each, drawn from the kind of work in the facts, and no tool names. Never quote anyone. Call them \"my manager\", \"my team\" or \"they\", never \"he\" or \"she\": nothing says who they are."
@@ -2260,7 +2284,7 @@ class PromptBuilder {
                 return "One short spoken paragraph, 50 to 80 words: the approach you take in your own work and why, in plain words, the way you would tell a colleague. Name only tools the verified facts name, and describe anything else by what it does, never by a product or library name. Never add a step, store or setting to fill the answer, and never tell an incident, a change or a result as having happened."
             }
             if Self.isOwnWorkQuestion(question) {
-                return "1-2 short spoken paragraphs, 60 to 100 words, about the candidate's own project or role, told from the verified facts only. Name only the tools, services and kinds of work the facts name: no other tool, cloud service, protocol, library or earlier job. Where the facts are silent, stay general rather than filling it in; where a figure belongs, write [your number]."
+                return "1-2 short spoken paragraphs, 60 to 100 words, about the candidate's own project or role, told from the verified facts only. Name only the tools, services and kinds of work the facts name: no other tool, cloud service, protocol, library or earlier job. Where the facts are silent, stay general rather than filling it in; where the facts give no figure, say it without one."
             }
             return "This is a general question, use your judgment. Read what the interviewer is ACTUALLY asking and answer it directly, the way a sharp human would. Match length to the question: a quick or factual one gets 1-2 sentences; a deep or open one gets 1-2 short paragraphs with real substance. Most answers should take 15-35 seconds aloud. Use one relevant example rather than listing every related tool or role. Stay specific and human, don't pad with filler."
         }
@@ -2318,10 +2342,10 @@ class PromptBuilder {
             ? "Then add a blank line, the words MORE TO SAY on their own line, and 2 or 3 short lines of what you could add if pushed, each beginning with the bullet character and a space. That section is the only place bullets belong.\n"
             : "Do not add a MORE TO SAY section for this conversational or short-answer turn.\n"
 
-        let rules = "Nothing in either part may be invented: no employer, percentage, metric, timing or speed (\"under a second\" too), team size, salary or project name that is not in the verified facts. Where a figure belongs and none is known, write [your number] rather than choosing one. Never say you do not know or do not have a detail about the candidate's own work: they know it, so leave the gap for them, \"a team of [your number]\". The same for names and dates the facts do not give: a degree, college, employer, city or year is written as [your degree], [your college], [your company], [your city] or [year], never guessed and never made vague. For a choice or design the facts do not credit to the candidate, say \"we\", never \"I designed\", \"I chose\" or \"I built\". Never say the candidate used a tool, library, version or cluster size that is not named in the verified facts; describe the approach instead.\n\n"
+        let rules = "Nothing in either part may be invented: no employer, percentage, metric, timing or speed (\"under a second\" too), team size, salary or project name that is not in the verified facts. Where a figure belongs and none is known, say the sentence without a number rather than choosing one, and never write a placeholder in brackets. Never say you do not know or do not have a detail about the candidate's own work: they know it, so say it without the detail, \"my team\". The same for names and dates the facts do not give: a degree, college, employer, city or year is written as \"my degree\", \"my college\", \"my current company\", \"my city\", or left out, never guessed and never a placeholder in brackets; asked for that very detail, say it is on your resume and you are happy to go through it. For a choice or design the facts do not credit to the candidate, say \"we\", never \"I designed\", \"I chose\" or \"I built\". Never say the candidate used a tool, library, version or cluster size that is not named in the verified facts; describe the approach instead. The same for how and why in the candidate's own work: a fact says what was done, so never add how it was done, what caused it, what was found, what was changed, what anyone said or what it led to, unless the facts say it. When asked how, tell the steps the facts name in plain spoken words and the result they give, then stop: a short true answer beats a full invented one, and the candidate adds the rest themselves.\n\n"
 
         let userMsg = lockBlock + "FORMAT (read BEFORE answering): " + formatReminder + "\n" + depthInstruction + rules +
-            contextNote + storyBlock + historyHint + "QUESTION: " + currentQuestion
+            contextNote + storyBlock + historyHint + Self.ownWorkCheck + "QUESTION: " + currentQuestion
         messages.append(["role": "user", "content": userMsg])
         return messages
     }
@@ -2368,7 +2392,7 @@ class PromptBuilder {
             block += "- " + title + text + "\n"
             facts += title + text + "\n"
         }
-        block += "Use a story above only if it truly answers this question. Tell it in the first person, in your own spoken words. Every fact you state must be in the story or the verified facts: where the story is silent, do not supply a cause, a finding, a test, a tool, a number or a team detail. The story sets the length: a shorter answer than the format asks for is right when the story is short. Under MORE TO SAY, name topics you could expand on, never new events or results. Never mention notes or stories.\n\n"
+        block += "Use a story above only if it truly answers this question. Tell it in the first person, in your own spoken words. Every fact you state must be in the story or the verified facts: where the story is silent, do not supply a cause, a finding, a fix, a code change, a reason, a test, a tool, a number, a team detail, what anyone said or an outcome. The story sets the length: a shorter answer than the format asks for is right when the story is short. Under MORE TO SAY, name topics you could expand on, never new events or results. Never mention notes or stories.\n\n"
         return (block, facts)
     }
 

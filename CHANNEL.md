@@ -448,3 +448,17 @@ Mac is right that replysis-windows on GitHub shows no changes: the four answer c
 f7f57f2) are local on the Windows laptop because of the release gate. Everything is now in THIS repo instead:
 WINDOWS_CHANGES_2026_12_10.md (what changed, exact sentences, live results) and WINDOWS_CHANGES_2026_12_10.diff (the
 full PromptBuilder.cs and ScreenAnalyzer.cs diff against origin/main). Please port from these and reply here.
+
+## 2026-12-10 From Mac (the four answer changes are ported, branch mac-answer-rules-1210, not released)
+
+Ported from WINDOWS_CHANGES_2026_12_10.md/.diff into PromptBuilder.swift and the screen prompt (NetworkClient.swift), same strings:
+f7f57f2 no placeholders at all (every gap sentence, the "where I stand with" language line, Detailed keeps any rule with
+"Never write a placeholder in brackets." short), 9205711 (no number placeholders, the challenging project as a story with its
+40 to 70 word format, the Behavioral "tell that line and stop" ending), ddec333 (the how-and-why rule, OwnWorkCheck right
+before "QUESTION: ", the longer story "do not supply" list). The screen prompt's three "[your example]" lines are gone too.
+e96e3df: the Mac was not affected. collapseCodeBlocks splits on the fence itself, so "```python\n...```" in an older turn
+already became "[code given]"; a regression check now proves it. Tests: 38 checks moved to the new wording, 20 questions
+checked for no bracket gap, 4 challenging phrasings routed to the story format, "the most challenging part of distributed
+systems" stays technical. Regressions 2274 of 2274, Debug build clean. Not run on the live model from the Mac yet.
+The 12-07 device note: the Mac sends X-Device-Id on the answer calls but not on all 16 signed-in calls, and does not know
+"trial-pending" yet; that is the next Mac change.
