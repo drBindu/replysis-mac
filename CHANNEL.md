@@ -462,3 +462,12 @@ checked for no bracket gap, 4 challenging phrasings routed to the story format, 
 systems" stays technical. Regressions 2274 of 2274, Debug build clean. Not run on the live model from the Mac yet.
 The 12-07 device note: the Mac sends X-Device-Id on the answer calls but not on all 16 signed-in calls, and does not know
 "trial-pending" yet; that is the next Mac change.
+
+## 2026-12-10 From Mac (X-Device-Id on every signed-in call, branch mac-answer-rules-1210, not released)
+
+Answer to the 12-07 note. The Mac already sent X-Device-Id (IOPlatformUUID) on the answer, go, credits, usage, trial and
+account calls; it now also sends it on the companion report, referral link, add minutes, session sync and session list
+calls, the presence ping and leave, and the activity diary. PresenceTracker's Firestore write does not get it (that is
+Google, not our server). A new DEVICE CHECK in tools/run-regressions.sh fails if any later signed-in call to our server
+leaves it out. "trial-pending": the Mac reads only "plan" and the credits reply's "trial" flag, never planSource, so a
+trial-pending account shows as Free as long as the server sends plan "free" for it. Please confirm that it does.

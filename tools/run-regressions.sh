@@ -5,7 +5,7 @@ SRC="$ROOT/InterviewCopilot/InterviewCopilot/Models"
 BUILD="$(mktemp -d /private/tmp/replysis-regression.XXXXXX)"
 trap 'rm -rf "$BUILD"' EXIT
 xcrun swiftc -module-cache-path "$BUILD/cache" \
-  "$SRC/AccountScope.swift" "$SRC/ActivityLog.swift" "$SRC/AnswerClosers.swift" "$SRC/AnswerLayout.swift" "$SRC/AppIdentity.swift" "$SRC/AppNotifications.swift" "$SRC/AudioInputRoute.swift" "$SRC/AutoTurnDetector.swift" "$SRC/CaptureTarget.swift" "$SRC/ClientErrorReporter.swift" "$SRC/Clipboard.swift" "$SRC/ClosingMarker.swift" "$SRC/DeveloperOverrides.swift" "$SRC/FreezeRules.swift" "$SRC/EngineRestartPolicy.swift" "$SRC/GlobalHotkey.swift" "$SRC/Gzip.swift" "$SRC/InstantReplies.swift" "$SRC/LanguageRules.swift" "$SRC/ListeningMode.swift" "$SRC/ListeningProblems.swift" "$SRC/MinutesBalance.swift" "$SRC/OAuthLoopback.swift" "$SRC/OcrLayout.swift" "$SRC/PlanFacts.swift" "$SRC/PresencePing.swift" "$SRC/PromptBuilder.swift" "$SRC/RecoveryPolicy.swift" "$SRC/ResumeParser.swift" "$SRC/ScreenOcr.swift" "$SRC/ScreeningOptions.swift" "$SRC/SessionInsights.swift" "$SRC/SignInMessages.swift" "$SRC/StealthSelfTestRules.swift" "$SRC/StoryBank.swift" "$SRC/StoryEmbedder.swift" "$SRC/TextRx.swift" "$SRC/TranscriptTyping.swift" "$SRC/UpdateNoticeRules.swift" "$SRC/UplinkGovernor.swift" "$SRC/VocabTerms.swift" \
+  "$SRC/AccountScope.swift" "$SRC/ActivityLog.swift" "$SRC/AnswerClosers.swift" "$SRC/AnswerLayout.swift" "$SRC/AppIdentity.swift" "$SRC/AppNotifications.swift" "$SRC/AudioInputRoute.swift" "$SRC/AutoTurnDetector.swift" "$SRC/CaptureTarget.swift" "$SRC/DeviceIdentity.swift" "$SRC/ClientErrorReporter.swift" "$SRC/Clipboard.swift" "$SRC/ClosingMarker.swift" "$SRC/DeveloperOverrides.swift" "$SRC/FreezeRules.swift" "$SRC/EngineRestartPolicy.swift" "$SRC/GlobalHotkey.swift" "$SRC/Gzip.swift" "$SRC/InstantReplies.swift" "$SRC/LanguageRules.swift" "$SRC/ListeningMode.swift" "$SRC/ListeningProblems.swift" "$SRC/MinutesBalance.swift" "$SRC/OAuthLoopback.swift" "$SRC/OcrLayout.swift" "$SRC/PlanFacts.swift" "$SRC/PresencePing.swift" "$SRC/PromptBuilder.swift" "$SRC/RecoveryPolicy.swift" "$SRC/ResumeParser.swift" "$SRC/ScreenOcr.swift" "$SRC/ScreeningOptions.swift" "$SRC/SessionInsights.swift" "$SRC/SignInMessages.swift" "$SRC/StealthSelfTestRules.swift" "$SRC/StoryBank.swift" "$SRC/StoryEmbedder.swift" "$SRC/TextRx.swift" "$SRC/TranscriptTyping.swift" "$SRC/UpdateNoticeRules.swift" "$SRC/UplinkGovernor.swift" "$SRC/VocabTerms.swift" \
   "$ROOT/tools/regression/main.swift" "$ROOT/tools/regression/windows_answer_extras.swift" "$ROOT/tools/regression/windows_interview_turns.swift" "$ROOT/tools/regression/windows_routing_sweep.swift" "$ROOT/tools/regression/windows_shims.swift" -o "$BUILD/regressions"
 "$BUILD/regressions" "$ROOT/InterviewCopilot/InterviewCopilot/ViewModels/MainViewModel.swift"
 
@@ -38,6 +38,17 @@ done
 grep -q 'onDisappear { life.closed = true }' "$LOGIN" && grep -q 'guard !life.closed else { return }' "$LOGIN" || { echo "SIGN IN CHECK FAILED: a closed sign-in window still reports"; exit 1; }
 if grep -niE '"[^"]*(connection|internet|network)[^"]*"' "$LOGIN" "$ROOT/InterviewCopilot/InterviewCopilot/Models/GoogleSignIn.swift" | grep -v 'dlog(' ; then echo "SIGN IN CHECK FAILED: sign-in words blame the connection"; exit 1; fi
 echo "SIGN IN CHECK: labels for VoiceOver, a closed window reports nothing, no connection words"
+
+# One free trial per computer (Windows 2026-12-07): every signed-in call to our server names the computer (X-Device-Id within
+# five lines of its Authorization header), and the computer's id never goes to Google (PresenceTracker talks to Firestore).
+MODELS="$ROOT/InterviewCopilot/InterviewCopilot/Models"
+MISSING=$(for f in "$MODELS"/*.swift; do
+  [ "$(basename "$f")" = "PresenceTracker.swift" ] && continue
+  awk -v F="$(basename "$f")" '/forHTTPHeaderField: "Authorization"/ { pend=NR } pend && /X-Device-Id/ { pend=0 } pend && NR-pend>=5 { print F":"pend; pend=0 } END { if (pend) print F":"pend }' "$f"
+done)
+if [ -n "$MISSING" ]; then echo "DEVICE CHECK FAILED: a signed-in call without X-Device-Id: $MISSING"; exit 1; fi
+if grep -q "X-Device-Id\|DeviceIdentity" "$MODELS/PresenceTracker.swift"; then echo "DEVICE CHECK FAILED: the device id goes to Firestore"; exit 1; fi
+echo "DEVICE CHECK: every signed-in call to our server sends X-Device-Id, none to Firestore"
 
 # Settings Save starts from the stored settings, never a blank object (Windows bug round 6).
 grep -q 'obj.merge(current) { _, new in new }' "$VM" || { echo "SETTINGS CHECK FAILED: Save does not start from the stored settings"; exit 1; }

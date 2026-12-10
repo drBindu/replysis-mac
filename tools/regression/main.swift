@@ -1126,6 +1126,10 @@ do {
     check(sent?.value(forHTTPHeaderField: "X-App-Platform") == "mac" && sent?.value(forHTTPHeaderField: "X-App-Version") == "1.0.248", "presence ping: it carries the platform and version labels")
     // While a session runs the ping says so, and the minute ping keeps saying it
     let live = PresencePing.request(backendUrl: "https://replysis.com", token: "tok123", listening: true)
+    check(live?.value(forHTTPHeaderField: "X-Device-Id") == DeviceIdentity.current && !DeviceIdentity.current.isEmpty,
+          "presence ping names the computer (one free trial per computer, Windows 2026-12-07)")
+    check(PresencePing.leaveRequest(backendUrl: "https://replysis.com", token: "t")?.value(forHTTPHeaderField: "X-Device-Id") == DeviceIdentity.current,
+          "presence leave names the computer too")
     check(live?.url?.absoluteString == "https://replysis.com/api/v1/presence?listening=1" && live?.httpMethod == "POST", "presence ping: ?listening=1 while a session runs")
     check(r?.url?.query == nil, "presence ping: no flag when no session runs")
     check(live?.value(forHTTPHeaderField: "Authorization") == "Bearer tok123" && live?.httpBody == nil, "presence ping: the listening ping has the token and still no body")
@@ -1401,6 +1405,7 @@ do {
     let last = ActivityLog.lastSeq(ofBatchIn: kept)
     check(last == 300 && ActivityLog.removingSent(kept, upTo: last!).count == 4_800, "diary: exactly the sent batch is removed")
     let req = ActivityLog.request(backendUrl: "https://replysis.com/", token: "tok", events: b)
+    check(req?.value(forHTTPHeaderField: "X-Device-Id") == DeviceIdentity.current, "diary: the request names the computer (Windows 2026-12-07)")
     let bodyJson = req?.httpBody.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
     check(req?.url?.absoluteString == "https://replysis.com/api/v1/activity" && req?.httpMethod == "POST"
           && req?.value(forHTTPHeaderField: "Authorization") == "Bearer tok" && (bodyJson?["events"] as? [Any])?.count == 200,

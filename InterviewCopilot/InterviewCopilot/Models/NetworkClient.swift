@@ -825,6 +825,7 @@ class NetworkClient {
         req.timeoutInterval = 8
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.setValue("Bearer \(UserSession.shared.idToken)", forHTTPHeaderField: "Authorization")
+        req.setValue(DeviceIdentity.current, forHTTPHeaderField: "X-Device-Id")
         req.httpBody = data
         do {
             let (reply, response) = try await shortSession.data(for: AppIdentity.label(req))
@@ -842,6 +843,7 @@ class NetworkClient {
         var req = URLRequest(url: url)
         req.timeoutInterval = 10
         req.setValue("Bearer \(UserSession.shared.idToken)", forHTTPHeaderField: "Authorization")
+        req.setValue(DeviceIdentity.current, forHTTPHeaderField: "X-Device-Id")
         do {
             let (data, response) = try await shortSession.data(for: AppIdentity.label(req))
             let status = (response as? HTTPURLResponse)?.statusCode ?? 0
@@ -864,6 +866,7 @@ class NetworkClient {
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.setValue("Bearer \(UserSession.shared.idToken)", forHTTPHeaderField: "Authorization")
+        req.setValue(DeviceIdentity.current, forHTTPHeaderField: "X-Device-Id")
         req.httpBody = Data("{\"action\":\"add\"}".utf8)
         do {
             let (data, response) = try await shortSession.data(for: AppIdentity.label(req))
@@ -930,6 +933,7 @@ class NetworkClient {
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.setValue("Bearer \(UserSession.shared.idToken)", forHTTPHeaderField: "Authorization")
+        req.setValue(DeviceIdentity.current, forHTTPHeaderField: "X-Device-Id")
         var body: [String: Any] = [
             "userEmail":     userEmail,
             "companyName":   companyName,
@@ -974,6 +978,7 @@ class NetworkClient {
               let url = URL(string: "\(AppConfig.backendUrl)/api/sessions?email=\(encoded)") else { return nil }
         var req = URLRequest(url: url)
         req.setValue("Bearer \(UserSession.shared.idToken)", forHTTPHeaderField: "Authorization")
+        req.setValue(DeviceIdentity.current, forHTTPHeaderField: "X-Device-Id")
 
         do {
             let (data, _) = try await shortSession.data(for: AppIdentity.label(req))

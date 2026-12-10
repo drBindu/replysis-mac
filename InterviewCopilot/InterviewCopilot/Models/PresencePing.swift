@@ -37,6 +37,8 @@ nonisolated enum PresencePing {
         request.httpMethod = method
         request.timeoutInterval = leaveWaitSeconds * 2
         request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        // Windows 2026-12-07: one free trial per computer, so every signed-in call names the computer.
+        request.setValue(DeviceIdentity.current, forHTTPHeaderField: "X-Device-Id")
         return request
     }
 }

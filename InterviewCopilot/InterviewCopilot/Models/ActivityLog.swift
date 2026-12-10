@@ -123,6 +123,7 @@ nonisolated enum ActivityLog {
         request.httpMethod = "POST"
         request.timeoutInterval = 10
         request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        request.setValue(DeviceIdentity.current, forHTTPHeaderField: "X-Device-Id")   // one free trial per computer (Windows 2026-12-07)
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.httpBody = body
         return request
