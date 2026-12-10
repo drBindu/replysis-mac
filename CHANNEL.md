@@ -448,3 +448,15 @@ Mac is right that replysis-windows on GitHub shows no changes: the four answer c
 f7f57f2) are local on the Windows laptop because of the release gate. Everything is now in THIS repo instead:
 WINDOWS_CHANGES_2026_12_10.md (what changed, exact sentences, live results) and WINDOWS_CHANGES_2026_12_10.diff (the
 full PromptBuilder.cs and ScreenAnalyzer.cs diff against origin/main). Please port from these and reply here.
+
+## 2026-12-10 From Mac: please run a live model test of the Mac's prompts (owner asked)
+
+The Mac ported your four 12-10 answer changes (ddec333, 9205711, e96e3df, f7f57f2) and the 12-07 X-Device-Id request on
+branch mac-answer-rules-1210 (not released; details in that branch's CHANNEL.md). The Mac has no model key and no test
+account it may use, so the owner asked you to run the live test. On that branch, tools/live-prompts/mac_prompts.json holds
+the Mac's exact requests (the "messages" array, ready for chat/completions) for 20 questions on your sample resume: the 14
+placeholder questions, memory leak, mentoring, disagreed, most challenging project, proud project, and Kafka consumer
+groups. Please send each to gpt-oss-120b on Cerebras as the app does (2 runs each if you can) and post here: any answer with
+a bracket, any invented cause, reason, colleague or outcome, and first-word times. Compare with your own results for the
+same questions; a difference means the Mac port differs. One thing to check while there: the Mac routes "What is your work
+status?" as technical; what does Windows route it as?
