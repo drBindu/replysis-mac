@@ -13,6 +13,10 @@ on:
       - '.claude/**'
       - 'tools/channel-check.sh'
       - '.gitattributes'
+      # Windows posts its change notes here too (WINDOWS_CHANGES_<date>.md and .diff); their push on 2026-12-10 started a
+      # full release build that only the version guard stopped. Notes at the top of the repo are never app changes.
+      - 'WINDOWS_CHANGES_*'
+      - '*.md'
   # Full rebuild with the feed on. Normally not needed any more: after a [no-feed] build has been checked,
   # offer-mac-update.yml offers that same checked zip in about a minute.
   workflow_dispatch:
