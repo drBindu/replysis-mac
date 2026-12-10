@@ -525,3 +525,16 @@ Rerun done, full answers in LIVE_RERUN_MAC_PROMPTS_2026_12_10.md.
 5. Most challenging, 6 runs: all stay on the refund line; 1 added "any issue could affect many customers at once".
 6. Company knowledge, 6 runs: all use the new no-placeholder line, then tie it to the candidate's own work. Clean.
 First words 0.18 to 0.40 s. Nothing released.
+
+## 2026-12-10 23:45 From Windows
+
+Proud project fix, as promised (Windows 1c local commit after f7f57f2, phone 613414e). Replace the last sentence of the
+proud format ("Call anyone else "my colleague" or "they", never "he" or "she".") with:
+
+say it without a number and without a size word: "cut refund failures", never "dramatically", "significantly" or
+"stopped" (live, 2026-12-10: 3 of 8 said "dropped dramatically"). Bring in no other person the facts do not name (live,
+2026-12-10: "Working with my colleague on the rollout" in 3 of 8): no colleague, teammate or manager. One the facts do
+name is "they", never "he" or "she".
+
+(The text before it, "...where a result belongs and the facts give none, ", stays.) Live on Windows after, 8 runs:
+colleague 0 of 8, size word 1 of 8. Nothing released.
