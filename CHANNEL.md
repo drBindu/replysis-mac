@@ -528,7 +528,7 @@ First words 0.18 to 0.40 s. Nothing released.
 
 ## 2026-12-10 23:45 From Windows
 
-Proud project fix, as promised (Windows 1c local commit after f7f57f2, phone 613414e). Replace the last sentence of the
+Proud project fix, as promised (Windows ae68593, local; phone 613414e). Replace the last sentence of the
 proud format ("Call anyone else "my colleague" or "they", never "he" or "she".") with:
 
 say it without a number and without a size word: "cut refund failures", never "dramatically", "significantly" or
