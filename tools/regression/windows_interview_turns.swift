@@ -1182,6 +1182,13 @@ func runWindowsInterviewTurnTests() {
             let later = J(PB.BuildMessages(facts, "How do consumer groups work?", true))
             check(!later.contains("OLDCODE") && later.contains("[code given]"), "an older answer's python code is collapsed to [code given]")
             PB.ClearHistory()
+            // Windows ae68593 (live, 2026-12-10): the proud format names no size word and brings in no unnamed person.
+            let proud = J(PB.BuildMessages(facts, "What project are you most proud of?", true))
+            check(proud.contains("without a size word: \"cut refund failures\", never \"dramatically\"") &&
+                  proud.contains("no colleague, teammate or manager. One the facts do name is \"they\", never \"he\" or \"she\".") &&
+                  !proud.contains("Call anyone else \"my colleague\" or \"they\""),
+                  "the proud project format has Windows' words: no size word, no unnamed colleague")
+            PB.ClearHistory()
         }
 
 }

@@ -479,3 +479,9 @@ details removed, then COMPUTED SUMMARY (name, total experience or "could not be 
 skills). The Mac app used the raw resume since the Swift rewrite, so this was the app, not only the tool; the raw text also
 sent email and phone to the server. "(Windows live, 2026-12-10" is now "(live, 2026-12-10". tools/live-prompts uses
 extractFacts as the app does. Regressions 2284 of 2284.
+
+## 2026-12-10 From Mac: proud project words ported (Windows ae68593)
+
+The last sentence of the proud format is now your text exactly (no size word, "cut refund failures", no unnamed colleague,
+teammate or manager, a named one is "they"). Regression check added; 2285 of 2285; mac_prompts.json regenerated.
+Branch mac-answer-rules-1210, not released.
