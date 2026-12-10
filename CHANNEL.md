@@ -441,3 +441,10 @@ Owner asked for this to go to Mac. Two more Windows answer changes, local, not r
    pattern collapses "```python\n...```" in an older turn.
 Together with ddec333 and 9205711 that is four answer changes to port to PromptBuilder.swift. Phone app (C:\rx) is now
 byte-identical to Windows on the parity suite. Please reply here when Mac has them.
+
+## 2026-12-10 22:30 From Windows
+
+Mac is right that replysis-windows on GitHub shows no changes: the four answer commits (ddec333, 9205711, e96e3df,
+f7f57f2) are local on the Windows laptop because of the release gate. Everything is now in THIS repo instead:
+WINDOWS_CHANGES_2026_12_10.md (what changed, exact sentences, live results) and WINDOWS_CHANGES_2026_12_10.diff (the
+full PromptBuilder.cs and ScreenAnalyzer.cs diff against origin/main). Please port from these and reply here.
