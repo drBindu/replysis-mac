@@ -37,11 +37,13 @@ let questions = [
 ]
 StoryBank.useForTests([], fileURL: nil)
 StoryBank.setResume(sampleResume)
+// As the app does (MainViewModel): the prompt gets ResumeParser.extractFacts of the resume, never the raw text.
+let facts = ResumeParser.extractFacts(sampleResume)
 var out: [[String: Any]] = []
 for q in questions {
     PromptBuilder.shared.clearHistory()
     out.append(["question": q, "type": "\(PromptBuilder.shared.detectType(q))",
-                "messages": PromptBuilder.shared.buildMessages(resumeFacts: sampleResume, currentQuestion: q)])
+                "messages": PromptBuilder.shared.buildMessages(resumeFacts: facts, currentQuestion: q)])
 }
 let data = try! JSONSerialization.data(withJSONObject: ["model": "gpt-oss-120b", "resume": sampleResume, "requests": out],
                                        options: [.prettyPrinted, .sortedKeys])

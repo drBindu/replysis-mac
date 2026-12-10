@@ -92,7 +92,8 @@ check(messages.first?["content"]?.contains("Synthetic candidate") == true, "resu
 builder.clearHistory()
 check(builder.history.isEmpty, "new session clears history")
 check(ResumeParser.extractFacts("  ") == ResumeParser.noResumeMarker, "missing resume marked explicitly")
-check(ResumeParser.extractFacts("  Swift engineer  ") == "Swift engineer", "resume facts preserved")
+check(ResumeParser.extractFacts("  Swift engineer  ") == ResumeParser.noResumeMarker, "a resume under 50 characters is no resume, as Windows")
+check(ResumeParser.extractFacts("Swift engineer with eight years of iOS and macOS work at two product companies.").contains("\nSwift engineer with eight years of iOS and macOS work at two product companies.\n"), "resume facts preserved in the candidate's own wording")
 
 // ── Closing turns: the Windows ClosingTurnTests sentences, verbatim ─────────────
 builder.clearHistory()

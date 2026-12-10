@@ -2107,7 +2107,7 @@ class PromptBuilder {
             if !languageRule.isEmpty { return languageRule }
         }
         if (qType == .preference || qType == .general) && englishLow.rxHas(Self.ownToolQuestion) {
-            return "1-2 short sentences. This asks which tool the candidate uses. If the verified facts name the one used for this, give it, then one plain line on how you use it. If they do not, never guess one, not even the usual choice for this stack (Windows live, 2026-12-10: \"Which IDE do you use?\" still named IntelliJ): start with \"I'm comfortable with the usual tools for this and I work in whatever the team uses\", then one plain line on how you work day to day, without naming a tool. Never write a placeholder in brackets."
+            return "1-2 short sentences. This asks which tool the candidate uses. If the verified facts name the one used for this, give it, then one plain line on how you use it. If they do not, never guess one, not even the usual choice for this stack (live, 2026-12-10: \"Which IDE do you use?\" still named IntelliJ): start with \"I'm comfortable with the usual tools for this and I work in whatever the team uses\", then one plain line on how you work day to day, without naming a tool. Never write a placeholder in brackets."
         }
 
         let q = question.lowercased()
@@ -2269,7 +2269,7 @@ class PromptBuilder {
                 return "1-2 short sentences. The candidate's hobbies are not in the facts, so never name one: say \"Outside work, I make time to switch off and recharge\", naming no activity. Never write a placeholder in brackets."
             }
             if g.rxHas(Self.feedbackReceivedQuestion) {
-                return "1-2 short sentences. The feedback is not in the facts, so never quote any as given: start with \"The feedback I get, I act on quickly. I ask for it after each piece of work and change how I work the next time.\" Reply with exactly those two sentences and nothing more, quoting none: no \"they say\", \"they told me\", praise or criticism (Windows live, 2026-12-10: 3 of 3 added \"my manager says my code is clear\" or similar). Call the manager \"my manager\" or \"they\", never \"he\" or \"she\". Never write a placeholder in brackets."
+                return "1-2 short sentences. The feedback is not in the facts, so never quote any as given: start with \"The feedback I get, I act on quickly. I ask for it after each piece of work and change how I work the next time.\" Reply with exactly those two sentences and nothing more, quoting none: no \"they say\", \"they told me\", praise or criticism (live, 2026-12-10: 3 of 3 added \"my manager says my code is clear\" or similar). Call the manager \"my manager\" or \"they\", never \"he\" or \"she\". Never write a placeholder in brackets."
             }
             if g.rxHas(Self.describeYouQuestion) {
                 return "One short spoken paragraph, 40 to 70 words: two or three qualities with one plain reason each, drawn from the kind of work in the facts, and no tool names. Never quote anyone. Call them \"my manager\", \"my team\" or \"they\", never \"he\" or \"she\": nothing says who they are."

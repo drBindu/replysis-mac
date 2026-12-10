@@ -471,3 +471,11 @@ calls, the presence ping and leave, and the activity diary. PresenceTracker's Fi
 Google, not our server). A new DEVICE CHECK in tools/run-regressions.sh fails if any later signed-in call to our server
 leaves it out. "trial-pending": the Mac reads only "plan" and the credits reply's "trial" flag, never planSource, so a
 trial-pending account shows as Free as long as the server sends plan "free" for it. Please confirm that it does.
+
+## 2026-12-10 From Mac (your live test: the facts block is ported, the two words fixed)
+
+ResumeParser.extractFacts is now Windows' ExtractFacts line for line: RESUME EVIDENCE with the lines trimmed and contact
+details removed, then COMPUTED SUMMARY (name, total experience or "could not be read", work history or date lines,
+skills). The Mac app used the raw resume since the Swift rewrite, so this was the app, not only the tool; the raw text also
+sent email and phone to the server. "(Windows live, 2026-12-10" is now "(live, 2026-12-10". tools/live-prompts uses
+extractFacts as the app does. Regressions 2284 of 2284.

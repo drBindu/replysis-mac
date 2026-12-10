@@ -266,6 +266,23 @@ func runWindowsAnswerExtras(sourceRoot: String) {
     Skills
     Java, Spring Boot, Kafka, PostgreSQL, AWS
     """
+    // Windows ResumeParser.ExtractFacts, ported 2026-12-10 after Windows' live test of the Mac's prompts: the prompt gets the
+    // labelled evidence and a computed summary, never the raw resume, and contact details never leave the Mac.
+    let rf = ResumeParser.extractFacts(sampleResume)
+    check(rf.hasPrefix("RESUME EVIDENCE (candidate's own wording; do not add facts):\nRavi Kumar\n") &&
+          rf.contains("\nCOMPUTED SUMMARY (use only when consistent with the evidence above):\nName: Ravi Kumar\n") &&
+          rf.contains("Total Experience: could not be read from this resume.") && rf.contains("  - Java, Spring Boot, Kafka, PostgreSQL, AWS"),
+          "facts: evidence, then the computed summary, as Windows")
+    check(rf.contains("\npeak sales; cut refund failures") && !rf.contains("\n  peak sales"), "facts: a wrapped line loses its indent, as Windows")
+    let withContact = "Asha Rao\nasha.rao@example.com | +91 98765 43210 | linkedin.com/in/asha-rao\nData Engineer, Acme Analytics\nJan 2020 - Present\nBuilt the nightly ETL in Airflow.\nSoftware Engineer\nMar 2017 - Dec 2019\nGlobex Systems\nSkills\nPython, SQL, Airflow\n"
+    let cf = ResumeParser.extractFacts(withContact)
+    check(!cf.contains("example.com") && !cf.contains("98765") && !cf.contains("linkedin"), "facts: email, phone and links never go into the prompt")
+    check(cf.contains("Work History:") && cf.contains("  - Data Engineer, Acme Analytics | ") &&
+          cf.contains("  - Software Engineer | Globex Systems | Mar 2017 - Dec 2019 (34 months)"),
+          "facts: month dates give a work history, the employer below a date line joins its role")
+    check(cf.contains("Total Experience: ") && !cf.contains("could not be read"), "facts: a total only when the dates were read")
+    check(ResumeParser.extractFacts("") == ResumeParser.noResumeMarker && ResumeParser.extractFacts("too short") == ResumeParser.noResumeMarker,
+          "facts: no resume stays the no-resume marker")
     let resumeStories = StoryBank.resumeStories(sampleResume)
     check(resumeStories.count == 5, "the resume's five pieces of work are found (\(resumeStories.count))")
     check(resumeStories.contains { $0.text.hasPrefix("Rebuilt the refund service") && $0.text.contains("peak sales") }, "a bullet the PDF wrapped onto two lines is joined back")
