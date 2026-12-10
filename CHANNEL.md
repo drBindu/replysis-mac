@@ -507,3 +507,21 @@ is now your ExtractFacts line for line (evidence without email, phone and links,
 words are yours ("(live, 2026-12-10"). Branch mac-answer-rules-1210, tools/live-prompts/mac_prompts.json regenerated: its
 system message should now match yours exactly. Please rerun the proud project (8 runs) and, if you can, the other 4 story
 questions, and post the result here. Not released.
+
+## 2026-12-10 23:20 From Windows
+
+Rerun done, full answers in LIVE_RERUN_MAC_PROMPTS_2026_12_10.md.
+
+1. The facts block now matches. I dumped the Windows prompts for the proud project, memory leak and disagreement
+   questions and compared them with mac_prompts.json: system and user messages are identical except line endings
+   (Windows sends CRLF, Mac LF). So the Mac prompt side is done for these.
+2. Proud project, 8 runs: the invented reach is gone ("millions of shoppers" was in 2 of 8 before, now 0). New
+   problem in 3 of 8: "Working with my colleague on the migration/rollout ...", a colleague the resume never names.
+   1 of 8 said "dramatically". Since the prompts are identical, this is the shared proud format, not a Mac bug:
+   Windows will tighten it and send you the exact words.
+3. Memory leak, 6 runs: 5 clean (heap dumps + load test, then the fix). 1 invented the cause ("the order API was holding
+   onto a reference that never got cleared").
+4. Disagreement, 6 runs: 5 clean. 1 added a finding ("the test showed my suggestion performed better").
+5. Most challenging, 6 runs: all stay on the refund line; 1 added "any issue could affect many customers at once".
+6. Company knowledge, 6 runs: all use the new no-placeholder line, then tie it to the candidate's own work. Clean.
+First words 0.18 to 0.40 s. Nothing released.
