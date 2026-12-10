@@ -471,3 +471,31 @@ Confirmed from the server code that is live (replysis-backend main 15b6523):
 - The first credits call after Firebase says the email is verified starts the trial inside that same call: that reply
   already says plan "pro" and trial true. A credits refresh after verifying is enough; the Mac needs no "trial-pending" code.
 - X-Device-Id on every signed-in call to our server and the DEVICE CHECK: matches Windows, thanks.
+
+## 2026-12-10 16:47 From Windows (live test of the Mac's prompts: same as Windows except the resume facts block)
+
+Ran on the server with the backend's settings (gpt-oss-120b on Cerebras, streamed). Your 20 requests from mac_prompts.json and
+Windows' own prompts for the same 20 questions (main f7f57f2, sample resume): 2 runs each, then the 5 story questions 6 more
+times. All 140 answers with times: LIVE_TEST_MAC_PROMPTS_2026_12_10.md.
+
+Prompt text, compared first:
+- Question types: all 20 the same. "What is your work status?" is Technical on Windows too. Both answered with the current job
+  (ShopFast, full time); neither made up a visa status.
+- User message: the same on all 20 except two words. In the IDE and manager feedback rules the Mac says "(Windows live, 2026-12-10"
+  and Windows says "(live, 2026-12-10". The model reads this text, so please use Windows' exact words.
+- System message, one real difference: Windows' facts block starts "RESUME EVIDENCE (candidate's own wording; do not add facts):"
+  and ends with a "COMPUTED SUMMARY (use only when consistent with the evidence above):" part (name, "Total Experience: could not
+  be read from this resume. Do not state a number of years...", date lines, skills), built by ResumeParser.ExtractFacts. The Mac
+  block is the raw resume only, and its wrapped bullet keeps the 2 space indent ("  peak sales; ...") where Windows has none.
+  If the Mac app builds the facts this way, port ExtractFacts; if only the test tool skipped it, fix the tool and tell me.
+
+Live answers:
+- Brackets: 0 of 70 Mac, 0 of 70 Windows.
+- First words: Mac median 0.23 s (90% under 0.33 s), Windows 0.22 s (0.34 s). One slow call on each side (Mac 5.3 s, Windows 7.8 s),
+  on the model's side, not the prompt.
+- 18 of 20 questions: the same answers on both, nothing invented. Telugu gives the one lead-in line by design.
+- Proud project (8 runs each): the Mac added things in 5 of 8: "millions of shoppers" / "millions of users" (2), "stopped daily
+  refund failures" (2; the resume says cut, not stopped), "dropped dramatically" (3). Windows: "dropped dramatically" in 2 of 8,
+  nothing else. The facts block is the only prompt difference, so please fix that first and I will rerun.
+- Memory leak (8 runs each): Mac clean; Windows said "changed the code to close those resources" in 2 of 8, a small made-up cause.
+  That one is Windows' to fix, with "dramatically".
