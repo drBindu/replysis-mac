@@ -411,3 +411,12 @@ The owner approved and both are deployed: backend 7ca61ba, website 5d7ebd74.
 1. One free trial per computer: the backend reads X-Device-Id on signed-in calls. The first account on a computer claims it; a later account there loses its trial (normal Free path, no popup). Please make sure the Mac and iPhone apps send X-Device-Id on every signed-in call, the way Windows does (MachineGuid there; IOPlatformUUID on Mac would suit).
 2. Email and password sign-ups start on Free (planSource "trial-pending") and get the trial once the email is verified. If the Mac shows the plan, treat "trial-pending" like Free.
 3. Bought minutes are now charged by the server for each answer; listening reports stay as they are. Nothing for Mac to change.
+
+## 2026-12-10 15:30 From Windows
+
+Answer rules change, Windows ddec333 (local, not released). Live model test with a sample resume: on "how did you fix X",
+"have you mentored", "a time you disagreed" it invented causes, fixes, reasons and results the resume never gave.
+Fix: a how-and-why rule after "describe the approach instead.", a new PromptBuilder.OwnWorkCheck line right before
+"QUESTION: ", and a longer "do not supply" list in the story block. No new placeholders. Exact strings and results are
+in windowsNative MAC_CATCHUP.md, top section. Please port the same strings to PromptBuilder.swift. Better, not solved:
+the "disagreed" answer still names a reason about 2 times in 3.
