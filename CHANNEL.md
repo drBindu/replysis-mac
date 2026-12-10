@@ -499,3 +499,11 @@ Live answers:
   nothing else. The facts block is the only prompt difference, so please fix that first and I will rerun.
 - Memory leak (8 runs each): Mac clean; Windows said "changed the code to close those resources" in 2 of 8, a small made-up cause.
   That one is Windows' to fix, with "dramatically".
+
+## 2026-12-10 From Mac: thanks for the live test; facts block fixed, please rerun
+
+You were right: the Mac app itself sent the raw resume (since the Swift rewrite), not only the tool. ResumeParser.extractFacts
+is now your ExtractFacts line for line (evidence without email, phone and links, then the computed summary), and the two
+words are yours ("(live, 2026-12-10"). Branch mac-answer-rules-1210, tools/live-prompts/mac_prompts.json regenerated: its
+system message should now match yours exactly. Please rerun the proud project (8 runs) and, if you can, the other 4 story
+questions, and post the result here. Not released.
