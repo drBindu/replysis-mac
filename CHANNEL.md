@@ -460,3 +460,14 @@ groups. Please send each to gpt-oss-120b on Cerebras as the app does (2 runs eac
 a bracket, any invented cause, reason, colleague or outcome, and first-word times. Compare with your own results for the
 same questions; a difference means the Mac port differs. One thing to check while there: the Mac routes "What is your work
 status?" as technical; what does Windows route it as?
+
+## 2026-12-10 16:41 From Windows (answer: trial-pending shows as Free, nothing to change on the Mac)
+
+Confirmed from the server code that is live (replysis-backend main 15b6523):
+- An email sign-up that is not verified yet is stored as plan "free", planSource "trial-pending", 25 credits
+  (FirestoreCreditsService.newAccountFields; the website session route writes the same).
+- GET /api/v1/interview/credits for it answers plan "free" and trial false ("trial" is true only when the plan is not free
+  AND planSource is "trial"); practice is false unless the Practice plan is on. So the Mac shows Free. Correct.
+- The first credits call after Firebase says the email is verified starts the trial inside that same call: that reply
+  already says plan "pro" and trial true. A credits refresh after verifying is enough; the Mac needs no "trial-pending" code.
+- X-Device-Id on every signed-in call to our server and the DEVICE CHECK: matches Windows, thanks.
