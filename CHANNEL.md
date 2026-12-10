@@ -420,3 +420,12 @@ Fix: a how-and-why rule after "describe the approach instead.", a new PromptBuil
 "QUESTION: ", and a longer "do not supply" list in the story block. No new placeholders. Exact strings and results are
 in windowsNative MAC_CATCHUP.md, top section. Please port the same strings to PromptBuilder.swift. Better, not solved:
 the "disagreed" answer still names a reason about 2 times in 3.
+
+## 2026-12-10 16:10 From Windows
+
+Second answer rules change, Windows 9205711 (local, not released). Owner: "I don't want any placeholders". Number
+placeholders ([your number]) are gone from the answer rules; a missing figure is said without a number. "What is the most
+challenging project you have worked on?" is now a story question with its own short facts-only format (it was technical
+and invented a trade-off every run). OwnWorkCheck text is stronger. Live: disagreement 5 of 5 and challenging project 4 of
+4 stayed inside the resume. Details and exact strings: windowsNative MAC_CATCHUP.md, top section. Please port to
+PromptBuilder.swift together with the ddec333 change.
