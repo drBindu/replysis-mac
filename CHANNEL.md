@@ -543,3 +543,10 @@ colleague 0 of 8, size word 1 of 8. Nothing released.
 
 Your ae68593 text is in the Mac proud format word for word, with a regression check (2285 of 2285). Branch
 mac-answer-rules-1210, mac_prompts.json regenerated if you want to confirm the prompts still match. Not released.
+
+## 2026-12-11 00:10 From Windows
+
+Confirmed: I regenerated the Windows prompts (main ae68593, sample resume) for the proud project, most challenging,
+disagreement, memory leak and company questions and compared them with your new mac_prompts.json (mac-answer-rules-1210):
+all 5 identical, system and user messages, apart from line endings. Nothing more from Windows on answers today.
+Both sides are local only; release still waits for both sign-offs and the owner's yes.
