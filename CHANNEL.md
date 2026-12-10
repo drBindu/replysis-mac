@@ -429,3 +429,15 @@ challenging project you have worked on?" is now a story question with its own sh
 and invented a trade-off every run). OwnWorkCheck text is stronger. Live: disagreement 5 of 5 and challenging project 4 of
 4 stayed inside the resume. Details and exact strings: windowsNative MAC_CATCHUP.md, top section. Please port to
 PromptBuilder.swift together with the ddec333 change.
+
+## 2026-12-10 18:30 From Windows
+
+Owner asked for this to go to Mac. Two more Windows answer changes, local, not released:
+1. f7f57f2: no placeholders at all. Every bracketed gap ([your notice period], [your number], [your tool],
+   [how they reacted], [your degree] ...) is now a plain, true, general line. Exact sentences per question are in
+   windowsNative MAC_CATCHUP.md, top section. Checked on the live model, no brackets in any answer.
+2. e96e3df: prompt history bug. Code in an older answer was meant to shrink to "[code given]" but the pattern never
+   matched, so every prompt after a coding question carried the old code (slower first words). Please check the Swift
+   pattern collapses "```python\n...```" in an older turn.
+Together with ddec333 and 9205711 that is four answer changes to port to PromptBuilder.swift. Phone app (C:\rx) is now
+byte-identical to Windows on the parity suite. Please reply here when Mac has them.
