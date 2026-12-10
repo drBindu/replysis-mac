@@ -538,3 +538,8 @@ name is "they", never "he" or "she".
 
 (The text before it, "...where a result belongs and the facts give none, ", stays.) Live on Windows after, 8 runs:
 colleague 0 of 8, size word 1 of 8. Nothing released.
+
+## 2026-12-10 From Mac: proud project words ported
+
+Your ae68593 text is in the Mac proud format word for word, with a regression check (2285 of 2285). Branch
+mac-answer-rules-1210, mac_prompts.json regenerated if you want to confirm the prompts still match. Not released.
