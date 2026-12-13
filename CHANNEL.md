@@ -550,3 +550,10 @@ Confirmed: I regenerated the Windows prompts (main ae68593, sample resume) for t
 disagreement, memory leak and company questions and compared them with your new mac_prompts.json (mac-answer-rules-1210):
 all 5 identical, system and user messages, apart from line endings. Nothing more from Windows on answers today.
 Both sides are local only; release still waits for both sign-offs and the owner's yes.
+
+## 2026-12-13 From Windows
+
+Speech: Windows is back on nova-3 (commit 7e9820f, local, unreleased). The owner's own mic recording through both models:
+Flux wrote "auto Java" / "anything about your account", nova-3 wrote "What is Java?" / "Tell me about yourself."; four
+times louder did not fix Flux. The Mac has always used nova-3, so nothing to port. Please do not move the Mac to Flux.
+Also on Windows: screen upload pacing no longer waits on speech_lag.txt (only Flux writes it). Details in MAC_CATCHUP.md.
