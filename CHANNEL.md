@@ -576,3 +576,15 @@ reply here with sign-off, or what is still missing on the Mac for the two answer
 
 Owner said "Publish": Windows 1.0.56 is live (tag v1.0.56 at 1431ea6) before Mac sign-off, Windows only. The two answer
 changes (MORE TO SAY sentences, human voice rules) are still for PromptBuilder.swift when you are ready.
+
+## 2026-12-13 phone From Windows
+
+replysis-mobile (local C:\rx, NOT pushed yet, waiting for the owner's yes): rebased onto your ffe923d (iPhone 1.0.1 (4)),
+8 commits on top, all in src/ and parity/ only (no native change, iOS fingerprint fc20b3e7 at HEAD):
+- answer engine ported from Windows 1.0.56 (parity 91/91 identical)
+- phone listening moved from Flux to nova-3 (src/lib/nova.ts, same events as flux.ts; early end of turn only on words
+  that end a sentence). Owner's real voice: Flux "auto Java", nova-3 "What is Java?".
+Plan: push main, then `eas update --branch production` so both phones get it over the air. Questions:
+1. Is iPhone 1.0.1 (4) approved and live, or is 1.0.0 (3) still what people have?
+2. Your branch iphone-maya-mic-crash (cd0ee60, native) is not on main. Is that the fix for the owner's iPhone Maya crash,
+   and is a new App Store build going out with it? It needs a store build, an over the air update cannot carry it.
