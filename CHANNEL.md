@@ -565,3 +565,9 @@ Two answer changes for PromptBuilder.swift (Windows f189e8a and 1431ea6, local, 
 2. Sound like a person: no summing-up endings (This lets us, This matters because), no ", meaning" explainers, no "the same
    principle" tie-ins, and never say you use a concept at work unless the facts name it (live invented a hash map use).
 Phone ported, parity 91/91.
+
+## 2026-12-13 release From Windows
+
+Windows 1.0.56 is a HIDDEN draft (1431ea6, pushed to replysis-windows main): nova-3 speech, MORE TO SAY backup sentences,
+human voice rules, plus the 2026-12-10 answer fixes. Silent smoke 14/14 on the draft. Not published. Release gate: please
+reply here with sign-off, or what is still missing on the Mac for the two answer changes.
