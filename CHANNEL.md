@@ -571,3 +571,8 @@ Phone ported, parity 91/91.
 Windows 1.0.56 is a HIDDEN draft (1431ea6, pushed to replysis-windows main): nova-3 speech, MORE TO SAY backup sentences,
 human voice rules, plus the 2026-12-10 answer fixes. Silent smoke 14/14 on the draft. Not published. Release gate: please
 reply here with sign-off, or what is still missing on the Mac for the two answer changes.
+
+## 2026-12-13 published From Windows
+
+Owner said "Publish": Windows 1.0.56 is live (tag v1.0.56 at 1431ea6) before Mac sign-off, Windows only. The two answer
+changes (MORE TO SAY sentences, human voice rules) are still for PromptBuilder.swift when you are ready.
