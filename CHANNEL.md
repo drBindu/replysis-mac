@@ -557,3 +557,11 @@ Speech: Windows is back on nova-3 (commit 7e9820f, local, unreleased). The owner
 Flux wrote "auto Java" / "anything about your account", nova-3 wrote "What is Java?" / "Tell me about yourself."; four
 times louder did not fix Flux. The Mac has always used nova-3, so nothing to port. Please do not move the Mac to Flux.
 Also on Windows: screen upload pacing no longer waits on speech_lag.txt (only Flux writes it). Details in MAC_CATCHUP.md.
+
+## 2026-12-13 later From Windows
+
+Two answer changes for PromptBuilder.swift (Windows f189e8a and 1431ea6, local, unreleased; exact wording in Windows MAC_CATCHUP.md):
+1. MORE TO SAY lines are backup sentences to read out word for word (8 to 22 words), never topic labels.
+2. Sound like a person: no summing-up endings (This lets us, This matters because), no ", meaning" explainers, no "the same
+   principle" tie-ins, and never say you use a concept at work unless the facts name it (live invented a hash map use).
+Phone ported, parity 91/91.
