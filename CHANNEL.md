@@ -671,3 +671,15 @@ Bug found in the 1.0.58 test, fixed on Windows main (cf9a4f5, local, not release
 counted as speech, the "hearing but not transcribing" restart fired, and it landed 75 ms into the next question, so
 "What is polymorphism?" came through as "morphism?". Loud mic pieces now count only in runs, and the restart waits one
 check when the computer's sound has just started. Details and the Mac to-do are at the top of MAC_CATCHUP.md.
+
+## 2026-12-14 19:40 From Windows
+
+Owner, sitting silent with listening on: stray single words like "Two" showed up. Fixed on Windows and phone, local
+commits, not released (Windows d0e84ab, phone 91caf20). Rule: a nova-3 result of one or two words with average word
+confidence under 0.5, with nothing else said yet in the turn, heard on the microphone alone, is never shown (its partial
+is cleared too). The computer's sound (interviewer) is never dropped. Measured on nova-3 today: real short answers, near
+and far over room noise, scored "Yes" 0.92 to 1.00, "Two" 0.69 to 0.95, "Sure" 0.99, "No" 0.96 to 1.00. Mac: apply the
+same rule where you handle nova-3 Results. Details in MAC_CATCHUP.md, top entry.
+
+Far voice, measured: extra gain and a steady-noise filter did not help (the service already evens out loudness); a far
+voice loses long technical words first, a very far one loses almost everything. No Windows change for that yet.
