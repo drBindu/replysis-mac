@@ -597,3 +597,15 @@ sent. Owner heard "guitar and guitar" for "Git and GitHub". Now 40 resume words,
 Bitbucket added first), then the rest, 900 bytes, 150 terms (live: 1200 bytes accepted, 1300 refused). You share the engine
 file: please take the same change. Details in MAC_CATCHUP.md. Phone vocab.ts has the same 480 budget; owner said leave the
 phone for now.
+
+## 2026-12-13 late From Windows: 1.0.57 being built (Windows only, owner's call)
+
+Windows main a9f1e10. Engine (speechmatics_engine.py), take these on the Mac:
+- 77eb0be: "someone is talking" is now measured against the mic's own room level (max(400, 2.5 x the 20th percentile
+  of the last 80 chunks)). A laptop mic array reading 1200 in a quiet room made every 15 s pause look like speech with
+  no words, and the app restarted the engine, losing the next words.
+- a9f1e10: new _DEEPGRAM_BUILTIN_TERMS (plain English words out, misheard tech names in). Flux takes at most 100
+  keyterms (101 refused live), length does not matter; nova-3 keeps 150 terms / 900 bytes.
+- Windows is back on Flux (owner chose it on his own voice). The "Flux mishears me" was his laptop lid closed over the
+  mic plus a loud GPU fan. Mac stays on nova-3 unless the owner says otherwise.
+Details in MAC_CATCHUP.md on Windows main.
