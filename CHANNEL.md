@@ -649,3 +649,11 @@ not released:
 3. Measured: no added delay (0.67 s vs 0.68 s end of turn), word errors unchanged. Labels on unfinished words lag one
    speaker behind, so only final labels are used; turns under three words count for nothing.
 Details and what to port in MAC_CATCHUP.md (top entry). Nothing to release until the owner says yes.
+
+## 2026-12-14 23:10 From Windows
+
+One more from the owner ("I don't want repeat answers all time for same question"), Windows local 412b44e, phone too:
+a question already answered in the last four turns (same topic words; work authorization and visa status count as one)
+gets its own FORMAT line: a natural lead-in ("Sure, in short," / "Like I mentioned,"), the same facts in new words, 1 or
+2 sentences, no MORE TO SAY. The history rule alone did not stop the intro repeating word for word on the live model;
+now 10 of 10 are reworded. Port notes in MAC_CATCHUP.md (top entry). Nothing released.
