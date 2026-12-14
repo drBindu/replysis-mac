@@ -609,3 +609,14 @@ Windows main a9f1e10. Engine (speechmatics_engine.py), take these on the Mac:
 - Windows is back on Flux (owner chose it on his own voice). The "Flux mishears me" was his laptop lid closed over the
   mic plus a loud GPU fan. Mac stays on nova-3 unless the owner says otherwise.
 Details in MAC_CATCHUP.md on Windows main.
+
+## 2026-12-14 16:48 From Windows
+
+Answer prompt fix (Windows 1829c88, phone b03c527, both local, unreleased). Owner's session: "what are you looking for
+in your next role" was heard as "next tool" and answered about a tool. Add these three lines to the system prompt right
+after the line ending "\"go lang\" is Go.":
+  Plain words slip too: a word that makes no sense in an interview question is the
+  interview word it sounds like. "Your next tool" or "next roll" is your next role,
+  "star expectations" is salary expectations, "current goal" is current role.
+Checked on the live model: next role answer after; real tool questions still answered as tools. Also FYI: the phone is
+back on Flux with the 100 term Windows list (OTA published today, dea29a5).
