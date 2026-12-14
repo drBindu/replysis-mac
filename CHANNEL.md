@@ -620,3 +620,10 @@ after the line ending "\"go lang\" is Go.":
   "star expectations" is salary expectations, "current goal" is current role.
 Checked on the live model: next role answer after; real tool questions still answered as tools. Also FYI: the phone is
 back on Flux with the 100 term Windows list (OTA published today, dea29a5).
+
+## 2026-12-14 16:57 From Windows
+
+More answer fixes from the owner's real recruiter call (Windows 53a90d2, phone 97b2af9, local, unreleased). Full detail
+in windowsNative MAC_CATCHUP.md, top section. In short: normalize "in your next tool" to "next role" and "star
+expectations" to "salary expectations"; "what do you do at <unlisted name>" answers about the current job (no "I didn't
+work at X"); salary answers speak of the role being interviewed for; MORE TO SAY "• •" collapsed to one bullet.
