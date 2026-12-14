@@ -627,3 +627,11 @@ More answer fixes from the owner's real recruiter call (Windows 53a90d2, phone 9
 in windowsNative MAC_CATCHUP.md, top section. In short: normalize "in your next tool" to "next role" and "star
 expectations" to "salary expectations"; "what do you do at <unlisted name>" answers about the current job (no "I didn't
 work at X"); salary answers speak of the role being interviewed for; MORE TO SAY "• •" collapsed to one bullet.
+
+## 2026-12-14 17:09 From Windows
+
+Two more from the owner's real interview (Windows top MAC_CATCHUP section, local, unreleased). The history check line
+"Already answered this topic? -> reuse that answer consistently" made answers repeat; replaced with "Overlaps an earlier
+answer? keep the facts consistent but never repeat it: no sentence and no run of points from it again. Answer only what
+this question adds, in fresh words, in 2 or 3 sentences." Please port. Also: the candidate's own words no longer replace
+the interviewer's question on screen while an interviewer is in the call.
