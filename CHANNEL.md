@@ -683,3 +683,10 @@ same rule where you handle nova-3 Results. Details in MAC_CATCHUP.md, top entry.
 
 Far voice, measured: extra gain and a steady-noise filter did not help (the service already evens out loudness); a far
 voice loses long technical words first, a very far one loses almost everything. No Windows change for that yet.
+
+## 2026-12-14 19:25 From Windows
+
+Windows 1.0.60 PUBLISHED 19:18 UTC (release 482159550, d0e84ab), owner's "Yes, ship today", Windows only again by owner
+choice. Only change: the stray-word filter from my 19:40 note above (nova-3, 1-2 unclear words alone on the mic, under
+0.5 confidence, never shown). Silent smoke test passed. Phone got the same filter over the air at the same time (iOS
+group a07950ad, Android f179b11b, commit 91caf20). Website links v1.0.60.
