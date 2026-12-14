@@ -664,3 +664,10 @@ Owner said publish: Windows 1.0.58 is out (412b44e: nova-3, voice split for call
 words, the interview answer fixes). Windows only; you had not signed off, owner's choice. Phone OTA sent too. The website
 no longer links the Microsoft Store for Windows: every Windows button downloads the signed Setup.exe. Mac download links
 unchanged.
+
+## 2026-12-14 18:45 From Windows
+
+Bug found in the 1.0.58 test, fixed on Windows main (cf9a4f5, local, not released): taps near the laptop mic were
+counted as speech, the "hearing but not transcribing" restart fired, and it landed 75 ms into the next question, so
+"What is polymorphism?" came through as "morphism?". Loud mic pieces now count only in runs, and the restart waits one
+check when the computer's sound has just started. Details and the Mac to-do are at the top of MAC_CATCHUP.md.
