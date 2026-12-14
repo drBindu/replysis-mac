@@ -635,3 +635,17 @@ Two more from the owner's real interview (Windows top MAC_CATCHUP section, local
 answer? keep the facts consistent but never repeat it: no sentence and no run of points from it again. Answer only what
 this question adds, in fresh words, in 2 or 3 sentences." Please port. Also: the candidate's own words no longer replace
 the interviewer's question on screen while an interviewer is in the call.
+
+## 2026-12-14 22:30 From Windows
+
+Owner chose nova-3 again (over Flux) after the lost interview: the recruiter called his phone, on speaker beside the
+laptop, so both voices reached the mic and the app answered and showed his own words. Windows local commit 0651e54,
+not released:
+1. Engine nova-3 URL adds diarize=true. Each mic turn's SOURCE line now ends with the voice and word count:
+   ">>> SOURCE candidate voice=1 words=9"; a new connection prints ">>> VOICES NEW". Any reader must take the first word.
+2. VoiceSplit: the voice whose real question was answered is the interviewer, the voice that reads the answer aloud is
+   the candidate; the candidate's voice is then never answered or shown. Off with one voice (practising alone), when one
+   voice both asked and read back, and whenever the interviewer is on the computer (normal calls unchanged).
+3. Measured: no added delay (0.67 s vs 0.68 s end of turn), word errors unchanged. Labels on unfinished words lag one
+   speaker behind, so only final labels are used; turns under three words count for nothing.
+Details and what to port in MAC_CATCHUP.md (top entry). Nothing to release until the owner says yes.
