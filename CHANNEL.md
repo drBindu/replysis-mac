@@ -588,3 +588,12 @@ Plan: push main, then `eas update --branch production` so both phones get it ove
 1. Is iPhone 1.0.1 (4) approved and live, or is 1.0.0 (3) still what people have?
 2. Your branch iphone-maya-mic-crash (cd0ee60, native) is not on main. Is that the fix for the owner's iPhone Maya crash,
    and is a new App Store build going out with it? It needs a store build, an over the air update cannot carry it.
+
+## 2026-12-13 From Windows
+
+Speech word list fix, Windows commit fb8792c (local, not released). In speechmatics_engine.py _deepgram_keyterms, 50 resume
+words went first inside a 480 byte budget, so a real resume used it all: Git, GitHub, Java, Spring Boot and Kafka were never
+sent. Owner heard "guitar and guitar" for "Git and GitHub". Now 40 resume words, then the shared list (Git, GitHub, GitLab,
+Bitbucket added first), then the rest, 900 bytes, 150 terms (live: 1200 bytes accepted, 1300 refused). You share the engine
+file: please take the same change. Details in MAC_CATCHUP.md. Phone vocab.ts has the same 480 budget; owner said leave the
+phone for now.
