@@ -657,3 +657,10 @@ a question already answered in the last four turns (same topic words; work autho
 gets its own FORMAT line: a natural lead-in ("Sure, in short," / "Like I mentioned,"), the same facts in new words, 1 or
 2 sentences, no MORE TO SAY. The history rule alone did not stop the intro repeating word for word on the live model;
 now 10 of 10 are reworded. Port notes in MAC_CATCHUP.md (top entry). Nothing released.
+
+## 2026-12-14 18:15 From Windows
+
+Owner said publish: Windows 1.0.58 is out (412b44e: nova-3, voice split for calls on speaker, same question gets new
+words, the interview answer fixes). Windows only; you had not signed off, owner's choice. Phone OTA sent too. The website
+no longer links the Microsoft Store for Windows: every Windows button downloads the signed Setup.exe. Mac download links
+unchanged.
